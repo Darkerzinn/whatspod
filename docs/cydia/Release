@@ -1,16 +1,16 @@
 Origin: SixxDesign
 Label: WhatsPod
 Suite: stable
-Version: 0.2.1
+Version: 0.2.2
 Codename: whatspod
-Date: Mon, 14 Dec 2026 21:38:41 GMT
+Date: Mon, 14 Dec 2026 21:53:46 GMT
 Architectures: iphoneos-arm
 Description: Repositorio Cydia do WhatsPod para iPod touch
 MD5Sum:
- e45bbcb19a530eee4ca2d2b92e649750         1279 Packages
- 0ad64e59188134dd94e62a33edd39722          573 Packages.gz
- 706e50b7f9d5948344f07485e7ceb10f          681 Packages.bz2
+ 3e2efe96cb493097b661a8b07c66e3ca         1919 Packages
+ 2a60ecc50ec51b8306878c009181fdb2          681 Packages.gz
+ 471d4a2131d02d3bd19d3009df944be2          824 Packages.bz2
 SHA256:
- 91bdb23281fc5f4e9d4e746fbfae38143361fe19dc74a0793b946b6e826984a1         1279 Packages
- 5e18e4964bd41d4dcaebef66cbf5ba1ec83fcb4280bb2e869f95f1471eaa96af          573 Packages.gz
- 06715d0d68df902c352286fdeefd8005953f19ea7ad6378be969d481cb0be27b          681 Packages.bz2
+ 6fcb14fe4eaec126eeeb32c12d4a135ce3f0383e819dabcedd5e00f0a84e728a         1919 Packages
+ 1240b1ee085e782b0384bc4ac263331feb72d9c19f0b4d2ee46bba4b7878c6b0          681 Packages.gz
+ 2bbacf23cb1a20662027edadf7f59378a3d6cdc2f69876de9ee61c53b62fcd01          824 Packages.bz2
