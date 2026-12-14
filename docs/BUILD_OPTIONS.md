@@ -14,7 +14,7 @@ Foi executado o instalador oficial do Theos como usuário normal no Linux. O amb
 
 O código Objective-C foi compilado e linkado com o SDK `iPhoneOS16.5.sdk`, target `armv7` e deployment `iOS 9.0`. A tentativa inicial com SDK 9.3 compilava, mas falhava no link: o linker tratava seus stubs `.tbd` como de Simulator e não encontrava `/usr/lib/system/liblaunch.dylib` para armv7. Ao usar stubs TAPI mais novos do SDK 16.5 e apontar os headers/frameworks para o mesmo SDK, o link completou.
 
-Foi gerado `native/packages/com.sixxdesign.ipodwhatsapp_0.2.0_iphoneos-arm.deb`. `dpkg-deb` confirmou a arquitetura Debian `iphoneos-arm` e os arquivos em `/Applications/iPodWhatsApp.app`; o executável extraído é Mach-O armv7 e seu `LC_VERSION_MIN_IPHONEOS` registra mínimo 9.0 (SDK 16.5). O `Info.plist` declara `MinimumOSVersion` 9.0 e bundle ID `com.sixxdesign.ipodwhatsapp`. A instalação, abertura, HTTPS, pareamento Baileys e tráfego real ainda não foram testados no iPod físico.
+Foi gerado `native/packages/com.sixxdesign.ipodwhatsapp_0.2.1_iphoneos-arm.deb`, com ajuste de tela cheia para o iPod touch 5. `dpkg-deb` confirmou a arquitetura Debian `iphoneos-arm` e os arquivos em `/Applications/iPodWhatsApp.app`; o executável extraído é Mach-O armv7 e seu `LC_VERSION_MIN_IPHONEOS` registra mínimo 9.0 (SDK 16.5). O `Info.plist` declara `MinimumOSVersion` 9.0 e bundle ID `com.sixxdesign.ipodwhatsapp`. A instalação, abertura, HTTPS, pareamento Baileys e tráfego real ainda não foram testados no iPod físico.
 
 ## Fontes oficiais
 

@@ -14,7 +14,20 @@ from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT / 'cydia-repo'
-DEB = ROOT / 'native/packages/com.sixxdesign.ipodwhatsapp_0.2.0_iphoneos-arm.deb'
+CONTROL = ROOT / 'native/control'
+
+
+def control_field(name: str) -> str:
+    for line in CONTROL.read_text(encoding='utf-8').splitlines():
+        if line.startswith(f'{name}:'):
+            return line.split(':', 1)[1].strip()
+    raise SystemExit(f'Missing {name} field in {CONTROL}')
+
+
+PACKAGE = control_field('Package')
+VERSION = control_field('Version')
+ARCHITECTURE = control_field('Architecture')
+DEB = ROOT / 'native/packages' / f'{PACKAGE}_{VERSION}_{ARCHITECTURE}.deb'
 
 
 def digest(name: str, path: Path) -> str:
@@ -49,7 +62,8 @@ def main() -> None:
     if not package_index.strip():
         raise SystemExit('Generated empty Packages index')
     if base:
-        package_index = package_index.rstrip() + f'\nIcon: {base}CydiaIcon.png\n\n'
+        paragraphs = [paragraph.strip() for paragraph in package_index.strip().split('\n\n') if paragraph.strip()]
+        package_index = '\n\n'.join(paragraph + f'\nIcon: {base}CydiaIcon.png' for paragraph in paragraphs) + '\n'
     packages = REPO / 'Packages'
     packages.write_text(package_index, encoding='utf-8')
     raw = packages.read_bytes()
@@ -60,7 +74,7 @@ def main() -> None:
         'Origin: SixxDesign',
         'Label: WhatsPod',
         'Suite: stable',
-        'Version: 0.2.0',
+        'Version: ' + VERSION,
         'Codename: whatspod',
         'Date: ' + format_datetime(datetime.now(timezone.utc), usegmt=True),
         'Architectures: iphoneos-arm',
