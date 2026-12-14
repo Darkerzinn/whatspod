@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Instale o WhatsPod no iPod touch pelo Cydia.">
+  <title>WhatsPod — fonte Cydia</title>
+  <link rel="icon" href="cydia/CydiaIcon.png">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #10101c; color: #f7f5ff; font-family: -apple-system, BlinkMacSystemFont, Arial, sans-serif; line-height: 1.6; }
+    main { max-width: 720px; margin: 0 auto; padding: 45px 22px 60px; }
+    header { text-align: center; margin-bottom: 35px; }
+    img { width: 112px; height: 112px; border-radius: 24px; }
+    h1 { margin: 12px 0 0; font-size: 2.5em; line-height: 1.2; }
+    h2 { margin-top: 0; font-size: 1.3em; }
+    p { color: #ded9ef; }
+    .card { border: 1px solid #514575; border-radius: 14px; background: #1d1930; padding: 22px; margin-bottom: 20px; }
+    .url { display: block; padding: 12px; border-radius: 8px; background: #0e0c18; color: #d8bcff; font-family: monospace; overflow-wrap: break-word; word-break: break-all; }
+    a { color: #c7a5ff; }
+    .button { display: inline-block; padding: 10px 16px; border-radius: 8px; background: #7952c8; color: #fff; text-decoration: none; font-weight: bold; }
+    .small { font-size: .92em; }
+    li { margin: 5px 0; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="cydia/CydiaIcon.png" alt="Ícone do WhatsPod">
+    <h1>WhatsPod</h1>
+    <p>WhatsApp para experimentar no iPod touch com jailbreak.</p>
+  </header>
+  <section class="card">
+    <h2>Instalar pelo Cydia</h2>
+    <p>Abra <strong>Cydia → Fontes → Editar → Adicionar</strong> e informe este endereço:</p>
+    <code class="url">https://darkerzinn.github.io/whatspod/cydia/</code>
+    <p>Atualize as fontes, procure por <strong>WhatsPod</strong> e toque em <strong>Instalar</strong>.</p>
+    <a class="button" href="https://github.com/Darkerzinn/whatspod">Ver o projeto no GitHub</a>
+  </section>
+  <section class="card small">
+    <h2>Antes de começar</h2>
+    <ul>
+      <li>Versão 0.2.0 para dispositivos armv7 com iOS 9 ou superior e jailbreak rootful.</li>
+      <li>O aplicativo precisa de um backend Node.js configurado separadamente em outro computador.</li>
+      <li>A instalação e o pareamento ainda precisam ser testados no iPod físico. O certificado HTTPS precisa ser confiável no aparelho.</li>
+      <li>Integração não oficial com WhatsApp; pode ocorrer desconexão ou bloqueio da conta.</li>
+      <li>A fonte não possui assinatura OpenPGP; o Cydia pode exibir um aviso.</li>
+    </ul>
+    <p><a href="https://github.com/Darkerzinn/whatspod/blob/main/docs/CYDIA.md">Ver instruções completas</a></p>
+  </section>
+</main>
+</body>
+</html>
