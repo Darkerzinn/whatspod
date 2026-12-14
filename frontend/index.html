@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#075e54">
+  <title>WhatsPod</title>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <button id="back-button" class="back-button hidden" type="button" aria-label="Voltar">‹ Conversas</button>
+      <div class="brand"><span class="brand-mark">W</span><span id="screen-title">WhatsPod</span></div>
+      <button id="settings-button" class="top-action" type="button" aria-label="Configurações">•••</button>
+    </header>
+
+    <div id="status-strip" class="status-strip status-offline">Desconectado</div>
+
+    <main id="login-screen" class="screen login-screen">
+      <div class="welcome-card">
+        <div class="large-mark">W</div>
+        <h1>WhatsPod</h1>
+        <p>Entre no servidor privado para continuar.</p>
+        <form id="login-form">
+          <label for="password-input">Senha do servidor</label>
+          <input id="password-input" type="password" autocomplete="current-password" required>
+          <button class="primary-button" type="submit">Entrar</button>
+        </form>
+        <p id="login-error" class="error-text" aria-live="polite"></p>
+      </div>
+    </main>
+
+    <main id="pair-screen" class="screen pair-screen hidden">
+      <div class="pair-card">
+        <h1>Conectar dispositivo</h1>
+        <p>Abra o WhatsApp no telefone principal, acesse <strong>Dispositivos conectados</strong> e escaneie este código.</p>
+        <div class="qr-box"><img id="qr-image" alt="QR Code temporário de vinculação" class="hidden"><div id="qr-placeholder">O QR aparecerá aqui</div></div>
+        <p id="pair-status" class="pair-status">Aguardando início</p>
+        <button id="start-session" class="primary-button" type="button">Iniciar vinculação</button>
+        <button id="refresh-qr" class="secondary-button hidden" type="button">Atualizar QR</button>
+        <p class="small-note">Não compartilhe o QR. Ele dá acesso temporário à conta.</p>
+      </div>
+    </main>
+
+    <main id="chats-screen" class="screen chats-screen hidden">
+      <div class="search-wrap"><input id="search-input" type="search" placeholder="Pesquisar conversas" autocomplete="off"></div>
+      <div id="chat-list" class="chat-list"></div>
+      <div id="empty-chats" class="empty-state hidden">As conversas aparecerão depois da sincronização.</div>
+    </main>
+
+    <main id="conversation-screen" class="screen conversation-screen hidden">
+      <div class="conversation-head"><div id="conversation-name" class="conversation-name"></div><div id="conversation-subtitle" class="conversation-subtitle">mensagens</div></div>
+      <div id="message-list" class="message-list"></div>
+      <form id="send-form" class="send-form">
+        <input id="message-input" type="text" maxlength="4000" autocomplete="off" placeholder="Mensagem">
+        <button id="send-button" type="submit" aria-label="Enviar">Enviar</button>
+      </form>
+      <div class="attachment-row"><input id="media-input" type="file" accept="image/*,video/*,audio/*,application/pdf"><button id="upload-button" type="button">Enviar arquivo</button><span id="upload-status"></span></div>
+    </main>
+
+    <main id="settings-screen" class="screen settings-screen hidden">
+      <div class="settings-card">
+        <h1>Configurações</h1>
+        <p>Dispositivo: <strong>iPod touch 5</strong></p>
+        <p>Versão: <strong>0.1.0</strong></p>
+        <p id="settings-connection">Estado: desconectado</p>
+        <button id="logout-session" class="secondary-button" type="button">Sair da sessão WhatsApp</button>
+        <button id="logout-app" class="danger-button" type="button">Sair do painel</button>
+      </div>
+    </main>
+
+    <div id="toast" class="toast hidden" aria-live="polite"></div>
+  </div>
+  <script src="/js/compatibility.js"></script>
+  <script src="/js/api.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

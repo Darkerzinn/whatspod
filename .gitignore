@@ -1,0 +1,11 @@
+node_modules/
+.env
+.first-run-password
+.DS_Store
+npm-debug.log*
+backend/data/*
+!backend/data/.gitkeep
+backend/sessions/*
+!backend/sessions/.gitkeep
+packages/
+.theos/
