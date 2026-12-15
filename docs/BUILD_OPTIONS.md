@@ -16,7 +16,7 @@ O código Objective-C foi compilado e linkado com o SDK `iPhoneOS16.5.sdk`, targ
 
 Foi gerado `native/packages/com.sixxdesign.ipodwhatsapp_0.2.1_iphoneos-arm.deb`, com ajuste de tela cheia para o iPod touch 5. `dpkg-deb` confirmou a arquitetura Debian `iphoneos-arm` e os arquivos em `/Applications/iPodWhatsApp.app`; o executável extraído é Mach-O armv7 e seu `LC_VERSION_MIN_IPHONEOS` registra mínimo 9.0 (SDK 16.5). O `Info.plist` declara `MinimumOSVersion` 9.0 e bundle ID `com.sixxdesign.ipodwhatsapp`. A instalação, abertura, HTTPS, pareamento Baileys e tráfego real ainda não foram testados no iPod físico.
 
-O pacote 0.2.2 corrige as permissões do `Info.plist` do 0.2.1: o arquivo agora é empacotado como 644 para leitura pelo iOS.
+O pacote 0.2.2 corrigiu as permissões do `Info.plist` do 0.2.1, passando a empacotar o arquivo como 644 para leitura pelo iOS. A versão 0.2.3 mantém essa permissão e usa gzip nos arquivos internos do `.deb`, para compatibilidade com dpkg/Cydia antigos que não extraem os membros zstd.
 
 ## Fontes oficiais
 

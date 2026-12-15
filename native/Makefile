@@ -4,6 +4,7 @@ ARCHS = armv7
 INSTALL_TARGET_PROCESSES = iPodWhatsApp
 
 SDKVERSION = 16.5
+THEOS_PLATFORM_DEB_COMPRESSION_TYPE ?= gzip
 TARGET_PRIVATE_FRAMEWORK_PATH = $(THEOS)/sdks/iPhoneOS16.5.sdk/System/Library/Frameworks
 
 include $(THEOS)/makefiles/common.mk

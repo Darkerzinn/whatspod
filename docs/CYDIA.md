@@ -1,6 +1,6 @@
 # WhatsPod no Cydia
 
-O WhatsPod 0.2.2 é um aplicativo rootful para dispositivos armv7 com iOS 9.0 ou posterior e jailbreak, com ajuste de tela cheia para o iPod touch 5. O pacote instala o cliente nativo; o backend Node.js precisa estar funcionando separadamente em um computador, com acesso HTTPS confiável pelo iPod.
+O WhatsPod 0.2.3 é um aplicativo rootful para dispositivos armv7 com iOS 9.0 ou posterior e jailbreak, com ajuste de tela cheia para o iPod touch 5. O pacote instala o cliente nativo; o backend Node.js precisa estar funcionando separadamente em um computador, com acesso HTTPS confiável pelo iPod.
 
 A instalação, abertura, comunicação com o servidor e pareamento ainda precisam ser testados no iPod físico. A integração com WhatsApp é não oficial e pode ocasionar desconexão ou bloqueio de conta.
 
@@ -12,9 +12,9 @@ Página do projeto: https://darkerzinn.github.io/whatspod/
 
 **Fonte para adicionar no Cydia:** https://darkerzinn.github.io/whatspod/cydia/
 
-No iPod, abra Cydia → Fontes → Editar → Adicionar, cole a URL da fonte acima (incluindo a barra final) e aguarde a atualização. Depois procure por **WhatsPod** e toque em **Instalar**. O pacote é `com.sixxdesign.ipodwhatsapp`, versão 0.2.2, para `iphoneos-arm` e iOS 9.0 ou superior.
+No iPod, abra Cydia → Fontes → Editar → Adicionar, cole a URL da fonte acima (incluindo a barra final) e aguarde a atualização. Depois procure por **WhatsPod** e toque em **Instalar**. O pacote é `com.sixxdesign.ipodwhatsapp`, versão 0.2.3, para `iphoneos-arm` e iOS 9.0 ou superior.
 
-A fonte inclui `CydiaIcon.png` e o índice `Packages` informa o endereço público HTTPS do ícone para a listagem do pacote. O aplicativo instalado também recebe os ícones nos tamanhos apropriados para iOS.
+A fonte inclui `CydiaIcon.png` e o índice `Packages` informa o endereço público HTTPS do ícone para a listagem do pacote. O aplicativo instalado também recebe os ícones nos tamanhos apropriados para iOS. O pacote 0.2.3 usa compressão gzip nos arquivos internos do `.deb` para compatibilidade com versões antigas do dpkg/Cydia.
 
 O pacote instala apenas o cliente nativo; não instala nem inicia o backend. Configure o backend Node.js separadamente e informe um endereço HTTPS acessível pelo iPod. A fonte não tem assinatura OpenPGP, então o Cydia pode mostrar aviso de repositório não autenticado. O certificado HTTPS e a cadeia do GitHub Pages também precisam funcionar no iOS 9.
 

@@ -19,6 +19,8 @@ export THEOS="$HOME/theos"
 make package FINALPACKAGE=1
 ```
 
+O Makefile seleciona gzip para os arquivos internos do `.deb`, mantendo compatibilidade com versões antigas do dpkg/Cydia.
+
 O pacote `.deb` é criado em `packages/`. Este artefato é para aparelho com jailbreak/Cydia, não é uma IPA assinada para App Store. Não instale em um aparelho sem revisar o pacote e validar o backup do dispositivo.
 
 O pacote gerado foi inspecionado com `dpkg-deb`: arquitetura Debian `iphoneos-arm`, app em `/Applications/iPodWhatsApp.app`, executável Mach-O `armv7`, e `LC_VERSION_MIN_IPHONEOS`/`MinimumOSVersion` em 9.0. Isso confirma o formato do artefato, não a execução no aparelho.
