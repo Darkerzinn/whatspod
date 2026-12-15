@@ -12,7 +12,7 @@ include $(THEOS)/makefiles/common.mk
 APPLICATION_NAME = iPodWhatsApp
 
 iPodWhatsApp_FILES = main.m IPWAppDelegate.m IPWRootViewController.m
-iPodWhatsApp_FRAMEWORKS = UIKit CoreGraphics
+iPodWhatsApp_FRAMEWORKS = UIKit CoreGraphics AVFoundation
 iPodWhatsApp_RESOURCE_DIRS = Resources
 iPodWhatsApp_CFLAGS = -fobjc-arc -F$(SYSROOT)/System/Library/Frameworks
 iPodWhatsApp_LDFLAGS = -F$(SYSROOT)/System/Library/Frameworks

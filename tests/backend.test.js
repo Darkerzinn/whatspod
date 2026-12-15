@@ -8,7 +8,10 @@ import { EventEmitter } from 'node:events';
 import { createHttpAuth } from '../backend/src/security/http-auth.js';
 import { createBaileysAuthState } from '../backend/src/security/baileys-auth.js';
 import { createStore } from '../backend/src/database/store.js';
-import { createApplication } from '../backend/src/api/application.js';
+import { createApplication, withTimeout } from '../backend/src/api/application.js';
+import { WhatsAppConnection } from '../backend/src/whatsapp/connection.js';
+import { BufferJSON } from 'baileys';
+import Database from 'better-sqlite3';
 import QRCode from 'qrcode';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ipod-whatsapp-test-'));
@@ -24,15 +27,18 @@ function createFakeSession() {
   emitter.logout = async function () { emitter.status = 'disconnected'; emitter.qr = null; return emitter.snapshot(); };
   emitter.sendText = async function () { return { key: { id: 'out-1' } }; };
   emitter.sendMedia = async function () { return { key: { id: 'media-1' } }; };
+  emitter.downloadReceivedAudio = async function () { return { buffer: Buffer.from('test-audio'), mimetype: 'audio/mpeg' }; };
   return emitter;
 }
 
 test('autenticação da API, mutações e respostas explícitas para endpoints não implementados', async function (t) {
   const auth = createHttpAuth({ password: 'test-password' });
+  const mediaId = 'b'.repeat(64);
   const store = {
     listChats: function () { return [{ id: '123@s.whatsapp.net', name: 'Contato', last_message: 'Olá', last_message_at: 1000, unread_count: 0 }]; },
     hasChat: function (id) { return id === '123@s.whatsapp.net'; },
     listMessages: function () { return []; },
+    getReceivedMedia: function (id) { return id === mediaId ? { media_id: mediaId, mimetype: 'audio/mpeg' } : null; },
     markRead: function () {},
     setMessageStatus: function () {}
   };
@@ -61,6 +67,40 @@ test('autenticação da API, mutações e respostas explícitas para endpoints n
   const chats = await fetch(base + '/api/chats', { headers: { Cookie: cookie } });
   assert.equal(chats.status, 200);
   assert.equal((await chats.json()).chats.length, 1);
+
+  const sentMessage = await fetch(base + '/api/messages/send', {
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: origin }, body: JSON.stringify({ chatId: '123@s.whatsapp.net', text: 'Oi' })
+  });
+  assert.equal(sentMessage.status, 200);
+  assert.equal((await sentMessage.json()).id, 'out-1');
+
+  let mediaOptions = null;
+  session.sendMedia = async function (chatId, file, caption, options) {
+    mediaOptions = options;
+    return { key: { id: 'voice-out-1' } };
+  };
+  const voiceForm = new FormData();
+  voiceForm.append('chatId', '123@s.whatsapp.net');
+  voiceForm.append('voiceNote', 'true');
+  voiceForm.append('file', new Blob([Buffer.from('test-m4a-audio')], { type: 'audio/mp4' }), 'voice-message.m4a');
+  const voiceUpload = await fetch(base + '/api/media/upload', {
+    method: 'POST', headers: { Cookie: cookie, 'X-Requested-With': 'XMLHttpRequest', Origin: origin }, body: voiceForm
+  });
+  assert.equal(voiceUpload.status, 200);
+  assert.equal((await voiceUpload.json()).id, 'voice-out-1');
+  assert.deepEqual(mediaOptions, { voiceNote: true });
+
+  session.sendText = async function () { const error = new Error('O WhatsApp não confirmou o envio dentro de 60 segundos. A mensagem pode ter sido enviada; confira a conversa antes de tentar novamente.'); error.code = 'SEND_TIMEOUT'; throw error; };
+  const timedOutSend = await fetch(base + '/api/messages/send', {
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: origin }, body: JSON.stringify({ chatId: '123@s.whatsapp.net', text: 'Ainda enviando?' })
+  });
+  assert.equal(timedOutSend.status, 504);
+  assert.match((await timedOutSend.json()).error, /pode ter sido enviada/);
+
+  const audioResponse = await fetch(base + '/api/media/' + mediaId, { headers: { Cookie: cookie } });
+  assert.equal(audioResponse.status, 200);
+  assert.match(audioResponse.headers.get('content-type'), /audio\/mpeg/);
+  assert.equal(Buffer.from(await audioResponse.arrayBuffer()).toString(), 'test-audio');
 
   const initialStatus = await fetch(base + '/api/session/status', { headers: { Cookie: cookie } });
   assert.equal((await initialStatus.json()).status, 'disconnected');
@@ -133,6 +173,128 @@ test('SQLite armazena mensagens reais, pagina histórico e atualiza não lidas',
   assert.equal(store.listMessages('123@s.whatsapp.net', null, 10)[0].text, 'Mensagem de teste');
   store.markRead('123@s.whatsapp.net');
   assert.equal(store.listChats('Contato')[0].unread_count, 0);
+  store.close();
+});
+
+test('migração do SQLite anterior preserva conversas e adiciona metadados de mídia', async function () {
+  const filePath = path.join(root, 'db', 'legacy.sqlite');
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  const legacy = new Database(filePath);
+  legacy.exec(`
+    CREATE TABLE chats (id TEXT PRIMARY KEY, name TEXT NOT NULL, last_message TEXT NOT NULL DEFAULT '', last_message_at INTEGER NOT NULL DEFAULT 0, unread_count INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE messages (id TEXT NOT NULL, chat_id TEXT NOT NULL, sender TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', timestamp INTEGER NOT NULL, from_me INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'received', participant TEXT NOT NULL DEFAULT '', PRIMARY KEY (chat_id, id), FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE);
+    INSERT INTO chats (id, name, last_message, last_message_at, unread_count) VALUES ('123@s.whatsapp.net', 'Contato legado', 'Oi', 1000, 0);
+    INSERT INTO messages (id, chat_id, sender, text, timestamp, from_me, status, participant) VALUES ('legacy-1', '123@s.whatsapp.net', 'Contato legado', 'Oi', 1000, 0, 'received', '');
+  `);
+  legacy.close();
+  const store = await createStore(filePath);
+  assert.equal(store.listChats('')[0].name, 'Contato legado');
+  const message = store.listMessages('123@s.whatsapp.net', null, 10)[0];
+  assert.equal(message.id, 'legacy-1');
+  assert.equal(message.text, 'Oi');
+  assert.equal(message.media_id, '');
+  const columns = store.db.pragma('table_info(messages)').map(function (column) { return column.name; });
+  for (const column of ['media_id', 'media_kind', 'media_mimetype', 'media_duration']) assert.ok(columns.includes(column));
+  store.close();
+});
+
+test('contatos atualizam o nome da conversa e publicam telefone e username sem sufixo JID', async function () {
+  const store = await createStore(path.join(root, 'db', 'contacts.sqlite'));
+  store.saveMessage({ id: 'contact-msg', chatId: '15551234567@s.whatsapp.net', name: '15551234567', text: 'Olá', timestamp: 1000, fromMe: false });
+  store.saveContact({ id: '15551234567@s.whatsapp.net', phoneNumber: '15551234567@s.whatsapp.net', name: 'Nome salvo', username: 'carlos_user' });
+  const chat = store.listChats('')[0];
+  assert.equal(chat.name, 'Nome salvo');
+  assert.equal(chat.phone_number, '15551234567');
+  assert.equal(chat.username, 'carlos_user');
+  assert.equal(store.listChats('carlos_user').length, 1);
+  store.saveChat({ id: '123@g.us', subject: 'Grupo de teste' });
+  assert.equal(store.getChatName('123@g.us'), 'Grupo de teste');
+  store.close();
+});
+
+test('o helper encerra um envio sem confirmação no prazo e sinaliza resultado incerto', async function () {
+  await assert.rejects(withTimeout(new Promise(function () {}), 20), function (error) {
+    assert.equal(error.code, 'SEND_TIMEOUT');
+    assert.match(error.message, /dentro de 1 segundo/);
+    assert.match(error.message, /pode ter sido enviada/);
+    return true;
+  });
+});
+
+test('áudio recebido é salvo com referência estável e payload privado, sem vazar a chave nos eventos', async function () {
+  const store = await createStore(path.join(root, 'db', 'audio.sqlite'));
+  const connection = new WhatsAppConnection({ authDirectory: path.join(root, 'audio-auth'), store });
+  let eventMessage = null;
+  connection.on('message', function (message) { eventMessage = message; });
+  const handled = connection.handleMessage({
+    key: { remoteJid: '15551234567@s.whatsapp.net', id: 'audio-1', fromMe: false },
+    pushName: 'Nome do contato',
+    messageTimestamp: 100,
+    message: { audioMessage: { mimetype: 'audio/ogg; codecs=opus', seconds: 12, fileLength: 100, mediaKey: Buffer.from('private-media-key'), url: 'https://media.example/audio' } }
+  }, 'notify');
+  assert.equal(handled, true);
+  const saved = store.listMessages('15551234567@s.whatsapp.net', null, 10)[0];
+  assert.equal(saved.media_kind, 'audio');
+  assert.equal(saved.media_duration, 12);
+  assert.match(saved.media_id, /^[a-f0-9]{64}$/);
+  const privateRecord = store.getReceivedMedia(saved.media_id);
+  const restored = JSON.parse(privateRecord.payload_json, BufferJSON.reviver);
+  assert.equal(restored.message.audioMessage.mediaKey.toString(), 'private-media-key');
+  assert.equal(JSON.stringify(eventMessage).indexOf('private-media-key'), -1);
+  assert.equal(eventMessage.media.id, saved.media_id);
+  assert.equal(eventMessage.media.payload, undefined);
+  store.close();
+});
+
+test('imagem recebida é persistida sem expor o payload privado e entregue pela API autenticada', async function (t) {
+  const imageId = 'c'.repeat(64);
+  const imageBytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const auth = createHttpAuth({ password: 'image-password' });
+  const store = {
+    listChats: function () { return []; },
+    hasChat: function () { return true; },
+    getReceivedMedia: function (id) { return id === imageId ? { media_id: imageId, media_kind: 'image', mimetype: 'image/jpeg' } : null; }
+  };
+  const session = createFakeSession();
+  let downloadedID = null;
+  session.downloadReceivedImage = async function (id) { downloadedID = id; return { buffer: imageBytes, mimetype: 'image/jpeg' }; };
+  const mediaDir = path.join(root, 'image-media');
+  await fs.mkdir(mediaDir, { recursive: true });
+  const built = createApplication({ auth, session, store, mediaDir, frontendDir: path.resolve('frontend'), qrCode: QRCode });
+  const server = http.createServer(built.app);
+  await new Promise(function (resolve) { server.listen(0, '127.0.0.1', resolve); });
+  t.after(async function () { await new Promise(function (resolve) { server.close(resolve); }); });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const login = await fetch(base + '/api/auth/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: base }, body: JSON.stringify({ password: 'image-password' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const response = await fetch(base + '/api/media/' + imageId, { headers: { Cookie: cookie } });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /image\/jpeg/);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), imageBytes);
+  assert.equal(downloadedID, imageId);
+});
+
+test('imagem recebida fica associada ao histórico para baixar depois', async function () {
+  const store = await createStore(path.join(root, 'db', 'image.sqlite'));
+  const connection = new WhatsAppConnection({ authDirectory: path.join(root, 'image-auth'), store });
+  let eventMessage = null;
+  connection.on('message', function (message) { eventMessage = message; });
+  const handled = connection.handleMessage({
+    key: { remoteJid: '15551234567@s.whatsapp.net', id: 'image-1', fromMe: false },
+    pushName: 'Contato',
+    messageTimestamp: 200,
+    message: { imageMessage: { mimetype: 'image/jpeg', fileLength: 2048, caption: 'Confira esta foto', mediaKey: Buffer.from('private-image-key'), url: 'https://media.example/image' } }
+  }, 'notify');
+  assert.equal(handled, true);
+  const saved = store.listMessages('15551234567@s.whatsapp.net', null, 10)[0];
+  assert.equal(saved.media_kind, 'image');
+  assert.equal(saved.text, 'Confira esta foto');
+  assert.match(saved.media_id, /^[a-f0-9]{64}$/);
+  assert.equal(store.getReceivedMedia(saved.media_id).media_kind, 'image');
+  assert.equal(JSON.stringify(eventMessage).indexOf('private-image-key'), -1);
+  assert.equal(eventMessage.media.kind, 'image');
   store.close();
 });
 

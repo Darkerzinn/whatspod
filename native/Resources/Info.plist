@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>WhatsPod</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>O microfone é usado para gravar mensagens de áudio no WhatsPod.</string>
 	<key>CFBundleExecutable</key>
 	<string>iPodWhatsApp</string>
 	<key>CFBundleIcons</key>
@@ -29,17 +31,17 @@
 	<string>WhatsPod</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
-	<key>CFBundleShortVersionString</key>
-	<string>0.2.5</string>
-	<key>CFBundleSignature</key>
+<key>CFBundleShortVersionString</key>
+<string>0.2.6</string>
+<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
 		<string>iPhoneOS</string>
 	</array>
-	<key>CFBundleVersion</key>
-	<string>0.2.5</string>
-	<key>LSMinimumSystemVersion</key>
+<key>CFBundleVersion</key>
+<string>0.2.6</string>
+<key>LSMinimumSystemVersion</key>
 	<string>9.0</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>

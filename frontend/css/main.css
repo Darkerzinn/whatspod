@@ -56,6 +56,7 @@ input[type=password], input[type=text], input[type=search] { width: 100%; height
 .incoming .bubble { float: left; background: #fff; }
 .outgoing .bubble { float: right; background: #d8f4c8; }
 .message-body { word-wrap: break-word; white-space: pre-wrap; line-height: 1.35; }
+.audio-player { display: block; width: 190px; max-width: 100%; height: 34px; margin-top: 5px; }
 .message-meta { text-align: right; color: #7b8581; font-size: 10px; margin-top: 4px; }
 .send-form { flex: 0 0 auto; display: flex; padding: 6px; background: #f5f4f1; border-top: 1px solid #ddd; }
 .send-form input { flex: 1 1 auto; min-width: 0; height: 38px; border: 1px solid #c4cbc7; border-radius: 18px; padding: 6px 12px; }

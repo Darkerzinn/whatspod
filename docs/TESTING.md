@@ -1,6 +1,6 @@
 # Plano de testes manuais
 
-Automatizados: executar `npm test`. Os 9 testes cobrem autenticação/API, proteção de rotas, mutações com checagem anti-CSRF, sintaxe ES5 e login, retomada de pareamento, menu e logout do cliente UIKit 0.2.5.
+Automatizados: executar `npm test`. Os 18 testes cobrem autenticação/API, proteção anti-CSRF, envio e timeout, migração SQLite, contatos e busca, persistência/download autenticado de áudio e imagem, sintaxe ES5, download/renderização inline de imagem e fluxo nativo de gravação/envio.
 
 Com conta e aparelho reais, validar separadamente:
 
@@ -12,8 +12,10 @@ Com conta e aparelho reais, validar separadamente:
 6. Desconectar/reconectar rede e confirmar backoff, polling e ausência de duplicação visível.
 7. Enviar anexo permitido e rejeitar arquivo acima do limite/tipo não aceito.
 8. Abrir no iPod touch 5 (iOS 9.3.5): login nativo; verificar que sessão conectada abre conversas e que sessão desconectada inicia/retoma QR; testar menu, saídas, lista/histórico, rotação, teclado e envio de texto em portrait/landscape.
-9. Confirmar que o Safari exige toque para reprodução de mídia e não apresenta controles de gravação/chamada.
-10. Observar memória após abrir/alternar conversas e confirmar que o histórico é paginado.
-11. Em modo LAN, validar TLS confiável no dispositivo, porta bloqueada para internet, senha forte, endpoints sem autenticação e isolamento do QR.
+9. Receber uma imagem, tocar em **Baixar imagem**, confirmar que ela aparece no balão e permanece após sair/voltar ao app.
+10. Segurar o botão de envio por mais de 0,4 s, confirmar permissão do microfone, indicador/duração, cancelar deslizando até **Cancelar**, depois gravar outra mensagem e soltar para enviar como nota de voz; receber e reproduzir essa mensagem.
+11. Abrir um áudio recebido no player UIKit; validar no computador servidor a conversão Ogg/Opus com FFmpeg e confirmar que payloads de descriptografia não aparecem nos eventos da API.
+12. Confirmar que a interface não recomenda reenvio automático quando o envio ultrapassa o prazo e o resultado fica incerto; observar memória após abrir/alternar conversas.
+13. Em modo LAN, validar TLS confiável no dispositivo, porta bloqueada para internet, senha forte, endpoints sem autenticação e isolamento do QR.
 
-O pareamento em WhatsApp e a compatibilidade física não foram realizados durante a criação deste MVP; não trate a lista acima como resultados de execução.
+O pareamento em WhatsApp, gravação com microfone, renderização em hardware antigo e compatibilidade física não foram executados nesta sessão; trate a lista acima como testes pendentes no iPod real.

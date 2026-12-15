@@ -2,7 +2,7 @@
 
 ## 1. Backend no computador
 
-Instale Node.js 20+. Na raiz do projeto:
+Instale Node.js 20+ e FFmpeg no computador que executará o backend. Na raiz do projeto:
 
 ```sh
 npm install
@@ -11,11 +11,13 @@ npm start
 
 O backend abre em `127.0.0.1:8080`. A primeira inicialização sem `APP_PASSWORD` cria uma senha aleatória em `.first-run-password` na raiz, com permissão de arquivo restrita ao usuário do processo. Use-a para entrar; depois configure uma senha forte em `.env` para manter o mesmo acesso. O painel não imprime o valor da senha nos logs. A sessão WhatsApp só começa quando o operador escolhe **Iniciar vinculação**.
 
+FFmpeg deve estar disponível no `PATH`: converte áudios Ogg/Opus recebidos para M4A e imagens WebP para JPEG. Não é necessário hospedar a API em um serviço separado.
+
 ## 2. Acesso pela rede local
 
 O modo LAN exige senha e HTTPS. Copie `.env.example` para `.env`, defina `HOST=0.0.0.0`, `APP_PASSWORD` e caminhos para `TLS_KEY_PATH` e `TLS_CERT_PATH`. Use certificado confiável pelo iPod (iOS 9 pode não confiar em autoridades/certificados modernos); um certificado autoassinado tende a exigir instalação manual de confiança no dispositivo. Não encaminhe a porta do roteador para a internet.
 
-Abra no iPod `https://IP-DO-COMPUTADOR:8080`. Libere a porta somente na rede privada e no firewall para os dispositivos necessários. O aplicativo não fornece configuração automática de certificados.
+Abra no iPod `https://IP-DO-COMPUTADOR:8080`. Libere a porta somente na rede privada e no firewall para os dispositivos necessários. Se já usa um Cloudflare Tunnel local, mantenha-o apontando para o backend que roda neste computador e use a URL HTTPS do túnel no app; não mova a API para Workers. O aplicativo não fornece configuração automática de certificados.
 
 Para carregar `.env`, instale `dotenv` (incluído como dependência); o servidor carrega o arquivo da raiz do projeto. Mantenha `.env`, a chave em `backend/sessions/` e o banco em diretório sem compartilhamento público.
 

@@ -98,6 +98,18 @@
       renderChats(knownChats);
     });
   }
+  function chatTitle(chat) {
+    var name = String(chat.name || '').replace(/^\s+|\s+$/g, '');
+    var rawId = String(chat.id || '').replace(/@(s\.whatsapp\.net|g\.us|lid)$/, '');
+    var phone = String(chat.phone_number || '').replace(/^\s+|\s+$/g, '');
+    if (name && name !== rawId && name !== chat.id) return name;
+    return chat.username || phone || name || chat.id || 'Conversa';
+  }
+  function chatSubtitle(chat) {
+    if (chat.phone_number) return String(chat.phone_number);
+    if (chat.username) return '@' + String(chat.username).replace(/^@/, '');
+    return String(chat.id || '');
+  }
   function renderChats(chats) {
     var list = byId('chat-list');
     IpodCompat.clear(list);
@@ -113,10 +125,10 @@
       row.className = 'chat-row';
       row.type = 'button';
       avatar.className = 'avatar';
-      IpodCompat.text(avatar, String(chat.name || '?').substring(0, 1).toUpperCase());
+      IpodCompat.text(avatar, String(chatTitle(chat) || '?').substring(0, 1).toUpperCase());
       content.className = 'chat-content';
       name.className = 'chat-name';
-      IpodCompat.text(name, chat.name || chat.id);
+      IpodCompat.text(name, chatTitle(chat));
       preview.className = 'chat-preview';
       IpodCompat.text(preview, chat.last_message || '');
       content.appendChild(name);
@@ -145,11 +157,28 @@
   }
   function openChat(chat) {
     currentChat = chat;
-    IpodCompat.text(byId('conversation-name'), chat.name || chat.id);
-    IpodCompat.text(byId('conversation-subtitle'), chat.id);
-    screen('conversation-screen', chat.name || 'Conversa');
+    IpodCompat.text(byId('conversation-name'), chatTitle(chat));
+    IpodCompat.text(byId('conversation-subtitle'), chatSubtitle(chat));
+    screen('conversation-screen', chatTitle(chat));
     loadMessages(chat.id);
     IpodApi.post('/api/messages/' + encodeURIComponent(chat.id) + '/read', {}, function () {});
+  }
+  function refreshCurrentChatName() {
+    if (!currentChat) return;
+    var chatId = currentChat.id;
+    IpodApi.get('/api/chats?search=' + encodeURIComponent(chatId), function (status, body) {
+      if (status !== 200) return;
+      var chats = body.chats || [];
+      var i;
+      for (i = 0; i < chats.length; i += 1) {
+        if (chats[i].id === chatId) {
+          currentChat = chats[i];
+          IpodCompat.text(byId('conversation-name'), chatTitle(currentChat));
+          IpodCompat.text(byId('conversation-subtitle'), chatSubtitle(currentChat));
+          return;
+        }
+      }
+    });
   }
   function loadMessages(chatId) {
     IpodApi.get('/api/messages/' + encodeURIComponent(chatId) + '?limit=50', function (status, body) {
@@ -180,7 +209,22 @@
     if (messageId) row.setAttribute('data-message-id', String(messageId));
     bubble.className = 'bubble';
     body.className = 'message-body';
-    IpodCompat.text(body, message.text || '');
+    if (message.media_kind === 'audio' && message.media_id) {
+      var audioLabel = 'Áudio';
+      if (Number(message.media_duration) > 0) {
+        var seconds = Number(message.media_duration);
+        audioLabel += ' (' + Math.floor(seconds / 60) + ':' + (seconds % 60 < 10 ? '0' : '') + (seconds % 60) + ')';
+      }
+      IpodCompat.text(body, audioLabel);
+      var player = document.createElement('audio');
+      player.className = 'audio-player';
+      player.controls = true;
+      player.preload = 'none';
+      player.src = '/api/media/' + encodeURIComponent(message.media_id);
+      body.appendChild(player);
+    } else {
+      IpodCompat.text(body, message.text || '');
+    }
     meta.className = 'message-meta';
     IpodCompat.text(meta, timeLabel(message.timestamp) + (message.from_me ? '  ' + statusMark(message.status) : ''));
     bubble.appendChild(body);
@@ -208,7 +252,7 @@
       input.value = '';
       loadMessages(currentChat.id);
       loadChats(byId('search-input').value);
-    });
+    }, { timeout: 75000, timeoutMessage: 'Sem confirmação do servidor. Confira se a mensagem apareceu antes de tentar novamente.' });
   }
   function uploadMedia() {
     var file = byId('media-input').files && byId('media-input').files[0];
@@ -249,10 +293,15 @@
         text: event.data.text,
         timestamp: event.data.timestamp,
         from_me: event.data.fromMe,
-        status: event.data.status
+        status: event.data.status,
+        media_id: event.data.media ? event.data.media.id : '',
+        media_kind: event.data.media ? event.data.media.kind : '',
+        media_mimetype: event.data.media ? event.data.media.mimetype : '',
+        media_duration: event.data.media ? event.data.media.duration : 0
       });
       loadChats(byId('search-input').value);
-    } else if (event.type === 'history-sync' && activeScreen === 'chats-screen') loadChats(byId('search-input').value);
+    } else if ((event.type === 'history-sync' || event.type === 'contacts-updated' || event.type === 'chat-updated') && activeScreen === 'chats-screen') loadChats(byId('search-input').value);
+    else if ((event.type === 'contacts-updated' || event.type === 'chat-updated') && activeScreen === 'conversation-screen' && currentChat && event.data && event.data.id === currentChat.id) refreshCurrentChatName();
     else if (event.type === 'message-status' && currentChat && event.data.chatId === currentChat.id) loadMessages(currentChat.id);
   }
   function connectRealtime() {

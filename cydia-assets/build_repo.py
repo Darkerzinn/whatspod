@@ -13,7 +13,7 @@ import subprocess
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = ROOT / 'cydia-repo'
+REPO = ROOT / 'docs' / 'cydia'
 CONTROL = ROOT / 'native/control'
 
 

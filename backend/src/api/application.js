@@ -2,7 +2,118 @@ import express from 'express';
 import multer from 'multer';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { CallService } from '../whatsapp/calls.js';
+
+const execFileAsync = promisify(execFile);
+const SEND_TIMEOUT_MS = 60000;
+
+export function withTimeout(promise, milliseconds) {
+  let timer;
+  const timeout = new Promise(function (resolve, reject) {
+    timer = setTimeout(function () {
+      const seconds = Math.ceil(milliseconds / 1000);
+      const unit = seconds === 1 ? 'segundo' : 'segundos';
+      const error = new Error('O WhatsApp não confirmou o envio dentro de ' + seconds + ' ' + unit + '. A mensagem pode ter sido enviada; confira a conversa antes de tentar novamente.');
+      error.code = 'SEND_TIMEOUT';
+      reject(error);
+    }, milliseconds);
+  });
+  return Promise.race([promise, timeout]).finally(function () { clearTimeout(timer); });
+}
+
+function audioAssetInfo(mimetype) {
+  const baseType = String(mimetype || '').split(';')[0].trim().toLowerCase();
+  if (baseType === 'audio/mp4') return { extension: '.m4a', contentType: 'audio/mp4', convert: false };
+  if (baseType === 'audio/mpeg') return { extension: '.mp3', contentType: 'audio/mpeg', convert: false };
+  return { extension: '.m4a', contentType: 'audio/mp4', convert: true };
+}
+
+function imageAssetInfo(mimetype) {
+  const baseType = String(mimetype || '').split(';')[0].trim().toLowerCase();
+  const types = {
+    'image/jpeg': { extension: '.jpg', contentType: 'image/jpeg' },
+    'image/png': { extension: '.png', contentType: 'image/png' },
+    'image/gif': { extension: '.gif', contentType: 'image/gif' },
+    'image/webp': { extension: '.jpg', contentType: 'image/jpeg', convert: true }
+  };
+  return types[baseType] || null;
+}
+
+async function writeImageAsset(mediaDir, mediaId, media, info) {
+  const outputPath = path.join(mediaDir, mediaId + info.extension);
+  try {
+    const existing = await fs.stat(outputPath);
+    if (existing.isFile() && existing.size > 0) return outputPath;
+  } catch (error) {}
+  if (!media || !media.buffer || !media.buffer.length) throw new Error('A imagem está vazia ou indisponível.');
+  if (media.buffer.length > 25 * 1024 * 1024) throw new Error('Esta imagem excede o limite de 25 MB.');
+  if (info.convert) {
+    const inputPath = path.join(mediaDir, mediaId + '.image.webp');
+    await fs.writeFile(inputPath, media.buffer, { mode: 0o600 });
+    try {
+      await execFileAsync('ffmpeg', [
+        '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', inputPath,
+        '-frames:v', '1', '-q:v', '3', outputPath
+      ], { timeout: 60000, maxBuffer: 1024 * 1024 });
+      const output = await fs.stat(outputPath);
+      if (!output.isFile() || output.size === 0) throw new Error('A conversão da imagem não gerou um arquivo visualizável.');
+      await fs.chmod(outputPath, 0o600).catch(function () {});
+      return outputPath;
+    } catch (error) {
+      await fs.rm(outputPath, { force: true }).catch(function () {});
+      if (error.code === 'ENOENT') throw new Error('Para visualizar imagens WebP no iPod, instale FFmpeg no computador que executa o WhatsPod.');
+      throw new Error('Não foi possível converter esta imagem WebP para JPEG. Verifique o FFmpeg no computador servidor.');
+    } finally {
+      await fs.rm(inputPath, { force: true }).catch(function () {});
+    }
+  }
+  await fs.writeFile(outputPath, media.buffer, { mode: 0o600 });
+  await fs.chmod(outputPath, 0o600).catch(function () {});
+  return outputPath;
+}
+
+async function downloadStoredMedia(session, mediaId, kind) {
+  if (session.downloadReceivedMedia) return session.downloadReceivedMedia(mediaId);
+  if (kind === 'image' && session.downloadReceivedImage) return session.downloadReceivedImage(mediaId);
+  if (kind === 'audio' && session.downloadReceivedAudio) return session.downloadReceivedAudio(mediaId);
+  throw new Error('O backend não consegue baixar esta mídia.');
+}
+
+async function writeAudioAsset(mediaDir, mediaId, media, info) {
+  const outputPath = path.join(mediaDir, mediaId + info.extension);
+  try {
+    const existing = await fs.stat(outputPath);
+    if (existing.isFile() && existing.size > 0) return outputPath;
+  } catch (error) {}
+
+  if (!media || !media.buffer || !media.buffer.length) throw new Error('O áudio está vazio ou indisponível.');
+  if (!info.convert) {
+    await fs.writeFile(outputPath, media.buffer, { mode: 0o600 });
+    await fs.chmod(outputPath, 0o600).catch(function () {});
+    return outputPath;
+  }
+
+  const inputPath = path.join(mediaDir, mediaId + '.input');
+  await fs.writeFile(inputPath, media.buffer, { mode: 0o600 });
+  try {
+    await execFileAsync('ffmpeg', [
+      '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', inputPath,
+      '-vn', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', '-f', 'ipod', outputPath
+    ], { timeout: 60000, maxBuffer: 1024 * 1024 });
+    const output = await fs.stat(outputPath);
+    if (!output.isFile() || output.size === 0) throw new Error('A conversão de áudio não gerou um arquivo reproduzível.');
+    await fs.chmod(outputPath, 0o600).catch(function () {});
+    return outputPath;
+  } catch (error) {
+    await fs.rm(outputPath, { force: true }).catch(function () {});
+    if (error.code === 'ENOENT') throw new Error('Para reproduzir áudios Ogg/Opus no iPod, instale FFmpeg no computador que executa o WhatsPod.');
+    throw new Error('Não foi possível converter este áudio para M4A. Verifique o FFmpeg no computador servidor.');
+  } finally {
+    await fs.rm(inputPath, { force: true }).catch(function () {});
+  }
+}
 
 const ALLOWED_FILES = {
   'image/jpeg': ['.jpg', '.jpeg'],
@@ -35,6 +146,8 @@ function makeEventHub(session) {
   session.on('qr-expired', function () { publish('qr-expired', {}); });
   session.on('message', function (message) { publish('message', message); });
   session.on('history-sync', function (data) { publish('history-sync', data); });
+  session.on('contacts-updated', function (data) { publish('contacts-updated', data); });
+  session.on('chat-updated', function (data) { publish('chat-updated', data); });
   session.on('message-status', function (data) { publish('message-status', data); });
   return {
     publish,
@@ -126,9 +239,10 @@ export function createApplication(options) {
     if (!store.hasChat(chatId)) return res.status(404).json({ error: 'Conversa não encontrada.' });
     if (!text || text.length > 4000) return res.status(400).json({ error: 'A mensagem precisa ter de 1 a 4000 caracteres.' });
     try {
-      const message = await session.sendText(chatId, text);
+      const message = await withTimeout(session.sendText(chatId, text), SEND_TIMEOUT_MS);
       return res.json({ ok: true, id: message && message.key ? message.key.id : null });
     } catch (error) {
+      if (error.code === 'SEND_TIMEOUT') return res.status(504).json({ error: error.message });
       const status = /não está conectado/i.test(error.message) ? 409 : 400;
       return res.status(status).json({ error: error.message || 'Falha ao enviar mensagem.' });
     }
@@ -162,7 +276,8 @@ export function createApplication(options) {
     }
     try {
       const safeOriginalName = path.basename(req.file.originalname).slice(0, 160);
-      const result = await session.sendMedia(chatId, Object.assign({}, req.file, { originalname: safeOriginalName }), String(req.body.caption || '').slice(0, 1000));
+      const voiceNote = String(req.body.voiceNote || '').toLowerCase() === 'true';
+      const result = await session.sendMedia(chatId, Object.assign({}, req.file, { originalname: safeOriginalName }), String(req.body.caption || '').slice(0, 1000), { voiceNote });
       if (result && result.key) {
         events.publish('media-sent', { chatId, id: result.key.id });
       }
@@ -175,8 +290,37 @@ export function createApplication(options) {
     }
   });
 
-  app.get('/api/media/:mediaId', function (req, res) {
-    return res.status(501).json({ error: 'Download e armazenamento de mídia recebida ainda não implementados.' });
+  app.get('/api/media/:mediaId', async function (req, res) {
+    const mediaId = String(req.params.mediaId || '');
+    if (!/^[a-f0-9]{64}$/.test(mediaId) || !store.getReceivedMedia) return res.status(404).json({ error: 'Mídia não encontrada.' });
+    const record = store.getReceivedMedia(mediaId);
+    if (!record) return res.status(404).json({ error: 'Mídia não encontrada.' });
+    const kind = record.media_kind || (/^image\//i.test(record.mimetype || '') ? 'image' : 'audio');
+    const info = kind === 'image' ? imageAssetInfo(record.mimetype) : kind === 'audio' && /^audio\//i.test(record.mimetype || '') ? audioAssetInfo(record.mimetype) : null;
+    if (!info) return res.status(415).json({ error: 'Este tipo de mídia ainda não é compatível.' });
+    const outputPath = path.join(mediaDir, mediaId + info.extension);
+    try {
+      let finalPath = outputPath;
+      try {
+        const existing = await fs.stat(outputPath);
+        if (!existing.isFile() || existing.size === 0) finalPath = null;
+      } catch (error) { finalPath = null; }
+      if (!finalPath) {
+        const media = await downloadStoredMedia(session, mediaId, kind);
+        finalPath = kind === 'image' ? await writeImageAsset(mediaDir, mediaId, media, info) : await writeAudioAsset(mediaDir, mediaId, media, info);
+      }
+      res.status(200);
+      res.setHeader('Content-Type', info.contentType);
+      res.setHeader('Cache-Control', 'no-store, private');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.sendFile(finalPath, function (error) {
+        if (error && !res.headersSent) res.status(500).json({ error: 'Não foi possível disponibilizar a mídia.' });
+      });
+    } catch (error) {
+      if (res.headersSent) return;
+      const status = /não está conectado/i.test(error.message) ? 409 : /instale FFmpeg/i.test(error.message) ? 503 : 502;
+      return res.status(status).json({ error: error.message || 'Não foi possível carregar a mídia.' });
+    }
   });
   app.post('/api/calls/start', auth.requireSameOriginMutation, async function (req, res) {
     const result = await callService.start(req.body || {});

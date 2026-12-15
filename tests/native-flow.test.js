@@ -5,6 +5,7 @@ import path from 'node:path';
 
 const controllerPath = path.resolve('native/IPWRootViewController.m');
 const source = await fs.readFile(controllerPath, 'utf8');
+const plistSource = await fs.readFile(path.resolve('native/Resources/Info.plist'), 'utf8');
 
 function methodBody(signature) {
   const start = source.indexOf(signature);
@@ -129,9 +130,53 @@ test('logout do WhatsApp mantém painel; logout do painel limpa cookie e timers 
 });
 
 test('todas as requisições nativas mantêm o cabeçalho anti-CSRF e o corpo JSON', function () {
-  const request = methodBody('- (void)requestPath:(NSString *)path method:(NSString *)method body:(NSDictionary *)body completion:(IPWAPICompletion)completion');
+  const request = methodBody('- (void)requestPath:(NSString *)path method:(NSString *)method body:(NSDictionary *)body timeoutInterval:(NSTimeInterval)timeoutInterval completion:(IPWAPICompletion)completion {');
   assert.match(request, /X-Requested-With/);
   assert.match(request, /application\/json/);
   assert.match(request, /NSJSONSerialization dataWithJSONObject:body/);
+  const send = methodBody('- (void)sendMessageTapped {');
+  assert.match(send, /timeoutInterval:75\.0/);
   assert.doesNotMatch(source, /WKWebView|UIWebView/);
+});
+
+test('conversa usa nome/username e áudio recebido tem ação nativa de reprodução', function () {
+  assert.match(methodBody('- (NSString *)displayNameForChat:(NSDictionary *)chat {'), /phone_number/);
+  assert.match(methodBody('- (NSString *)subtitleForChat:(NSDictionary *)chat {'), /username/);
+  assert.match(methodBody('- (void)playAudioMessageTapped:(UIButton *)sender {'), /\/api\/media\//);
+  assert.match(methodBody('- (void)playAudioMessageTapped:(UIButton *)sender {'), /AVAudioPlayer/);
+  assert.match(methodBody('- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {'), /currentAudioButton/);
+  assert.match(methodBody('- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {'), /Ouvir áudio/);
+  assert.match(methodBody('- (CGFloat)messageHeightForDictionary:(NSDictionary *)message width:(CGFloat)width {'), /media_kind/);
+  assert.match(source, /AVFoundation\/AVFoundation\.h/);
+});
+
+test('imagens recebidas oferecem download e são exibidas no balão após salvar no cache local', function () {
+  const download = methodBody('- (void)downloadImageTapped:(UIButton *)sender {');
+  assert.match(download, /\/api\/media\//);
+  assert.match(download, /imageCachePathForMediaID/);
+  assert.match(download, /writeToFile:destination options:NSDataWritingAtomic/);
+  assert.match(download, /\[self\.tableView reloadData\]/);
+  const row = methodBody('- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {');
+  assert.match(row, /media_kind.*image/);
+  assert.match(row, /Baixar imagem/);
+  assert.match(row, /UIImageView/);
+  assert.match(row, /imageWithContentsOfFile/);
+  assert.match(methodBody('- (CGFloat)messageHeightForDictionary:(NSDictionary *)message width:(CGFloat)width {'), /hasImage/);
+});
+
+test('pressão longa grava áudio, exibe estado e envia a nota de voz ao soltar', function () {
+  const setup = methodBody('- (void)showConversationScreenForChat:(NSDictionary *)chat {');
+  assert.match(setup, /UIControlEventTouchDown/);
+  assert.match(setup, /UIControlEventTouchUpInside/);
+  assert.match(setup, /sendButtonTouchUpOutside/);
+  const hold = methodBody('- (void)sendButtonTouchDown:(UIButton *)sender {');
+  assert.match(hold, /recordingHoldTimer/);
+  assert.match(methodBody('- (void)sendButtonHoldTimerFired:(NSTimer *)timer {'), /requestRecordPermission/);
+  assert.match(methodBody('- (void)startAudioRecording {'), /AVAudioRecorder/);
+  assert.match(methodBody('- (void)startAudioRecording {'), /recordingPulse/);
+  assert.match(methodBody('- (void)sendButtonTouchUpInside:(UIButton *)sender forEvent:(UIEvent *)event {'), /finishAudioRecordingAndSend/);
+  assert.match(methodBody('- (void)uploadRecordedAudioAtPath:(NSString *)path {'), /voiceNote/);
+  assert.match(methodBody('- (void)uploadRecordedAudioAtPath:(NSString *)path {'), /audio\/mp4/);
+  assert.match(methodBody('- (void)cancelAudioRecordingTapped {'), /cancelAudioRecordingAndDeleteFile/);
+  assert.match(plistSource, /NSMicrophoneUsageDescription/);
 });

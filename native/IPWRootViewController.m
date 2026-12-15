@@ -1,5 +1,6 @@
 #import "IPWRootViewController.h"
 #import <QuartzCore/QuartzCore.h>
+#import <AVFoundation/AVFoundation.h>
 
 static NSString * const IPWServerURLDefaultsKey = @"IPWServerURL";
 static NSString * const IPWScreenServer = @"server";
@@ -10,7 +11,7 @@ static NSString * const IPWScreenSettings = @"settings";
 
 typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSError *error);
 
-@interface IPWRootViewController ()
+@interface IPWRootViewController () <AVAudioPlayerDelegate>
 @property (nonatomic, strong) NSURLSession *urlSession;
 @property (nonatomic, copy) NSString *serverAddress;
 @property (nonatomic, copy) NSString *screen;
@@ -47,13 +48,36 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 @property (nonatomic, strong) UIView *composerView;
 @property (nonatomic, strong) UITextField *messageField;
 @property (nonatomic, strong) UIButton *sendButton;
+@property (nonatomic, strong) UIButton *recordingCancelButton;
+@property (nonatomic, strong) UILabel *recordingStatusLabel;
+@property (nonatomic, strong) UIView *recordingPulseView;
 @property (nonatomic, strong) UILabel *settingsStatusLabel;
+@property (nonatomic, strong) AVAudioPlayer *audioPlayer;
+@property (nonatomic, strong) AVAudioRecorder *audioRecorder;
+@property (nonatomic, strong) NSTimer *recordingHoldTimer;
+@property (nonatomic, strong) NSTimer *recordingDurationTimer;
+@property (nonatomic, strong) NSMutableSet *downloadingImageIDs;
+@property (nonatomic, copy) NSString *recordingFilePath;
+@property (nonatomic, strong) NSDate *recordingStartedAt;
+@property (nonatomic, assign) BOOL recordingPressActive;
+@property (nonatomic, assign) BOOL recordingHoldTriggered;
+@property (nonatomic, assign) BOOL isRecording;
+@property (nonatomic, copy) NSString *currentAudioMediaID;
+@property (nonatomic, weak) UIButton *currentAudioButton;
 - (void)stopQRActivity;
 - (void)handleExpiredPanelSession;
 - (void)routeToSessionState:(NSDictionary *)state startIfDisconnected:(BOOL)startIfDisconnected;
 - (void)updatePairScreenFromState:(NSDictionary *)state;
 - (void)loadQRCode;
 - (void)clearPanelCookie;
+- (NSString *)displayNameForChat:(NSDictionary *)chat;
+- (NSString *)subtitleForChat:(NSDictionary *)chat;
+- (void)refreshCurrentChatName;
+- (void)updateSendButtonAppearance;
+- (void)cancelAudioRecordingAndDeleteFile;
+- (void)resetAudioSessionAfterRecording;
+- (NSString *)imageCachePathForMediaID:(NSString *)mediaID;
+- (void)requestPath:(NSString *)path method:(NSString *)method body:(NSDictionary *)body timeoutInterval:(NSTimeInterval)timeoutInterval completion:(IPWAPICompletion)completion;
 @end
 
 @implementation IPWRootViewController
@@ -83,6 +107,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.serverAddress = [[NSUserDefaults standardUserDefaults] stringForKey:IPWServerURLDefaultsKey];
     self.chats = @[];
     self.messages = @[];
+    self.downloadingImageIDs = [NSMutableSet set];
     self.lastEventID = 0;
     self.sessionState = @{ @"status": @"disconnected", @"connected": @NO, @"qrAvailable": @NO };
 
@@ -95,6 +120,9 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self stopPolling];
     [self stopQRActivity];
+    [self.recordingHoldTimer invalidate];
+    [self.recordingDurationTimer invalidate];
+    [self.audioRecorder stop];
     [self.urlSession invalidateAndCancel];
 }
 
@@ -109,6 +137,11 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 - (void)clearScreenContents {
     [self.view endEditing:YES];
     [self stopQRActivity];
+    [self cancelAudioRecordingAndDeleteFile];
+    [self.audioPlayer stop];
+    self.audioPlayer = nil;
+    self.currentAudioMediaID = nil;
+    self.currentAudioButton = nil;
     for (UIView *subview in [self.view.subviews copy]) {
         [subview removeFromSuperview];
     }
@@ -130,6 +163,9 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.composerView = nil;
     self.messageField = nil;
     self.sendButton = nil;
+    self.recordingCancelButton = nil;
+    self.recordingStatusLabel = nil;
+    self.recordingPulseView = nil;
     self.settingsStatusLabel = nil;
     self.keyboardHeight = 0.0;
 }
@@ -157,6 +193,29 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     return button;
 }
 
+- (NSString *)displayNameForChat:(NSDictionary *)chat {
+    NSString *chatID = [chat objectForKey:@"id"] ?: @"";
+    NSString *rawID = [chatID stringByReplacingOccurrencesOfString:@"@s.whatsapp.net" withString:@""];
+    rawID = [rawID stringByReplacingOccurrencesOfString:@"@g.us" withString:@""];
+    rawID = [rawID stringByReplacingOccurrencesOfString:@"@lid" withString:@""];
+    NSString *name = [[chat objectForKey:@"name"] isKindOfClass:[NSString class]] ? [chat objectForKey:@"name"] : @"";
+    if (name.length > 0 && ![name isEqualToString:chatID] && ![name isEqualToString:rawID]) return name;
+    NSString *username = [chat objectForKey:@"username"];
+    if ([username isKindOfClass:[NSString class]] && username.length > 0) return [username stringByReplacingOccurrencesOfString:@"@" withString:@""];
+    NSString *phone = [chat objectForKey:@"phone_number"];
+    if ([phone isKindOfClass:[NSString class]] && phone.length > 0) return phone;
+    return rawID.length > 0 ? rawID : (name.length > 0 ? name : @"Conversa");
+}
+
+- (NSString *)subtitleForChat:(NSDictionary *)chat {
+    NSString *phone = [chat objectForKey:@"phone_number"];
+    if ([phone isKindOfClass:[NSString class]] && phone.length > 0) return phone;
+    NSString *username = [chat objectForKey:@"username"];
+    if ([username isKindOfClass:[NSString class]] && username.length > 0) return [NSString stringWithFormat:@"@%@", [username stringByReplacingOccurrencesOfString:@"@" withString:@""]];
+    NSString *chatID = [chat objectForKey:@"id"] ?: @"";
+    return [chatID stringByReplacingOccurrencesOfString:@"@s.whatsapp.net" withString:@""];
+}
+
 - (UITextField *)textFieldWithPlaceholder:(NSString *)placeholder secure:(BOOL)secure {
     UITextField *field = [[UITextField alloc] initWithFrame:CGRectZero];
     field.borderStyle = UITextBorderStyleRoundedRect;
@@ -173,6 +232,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 
 - (void)configureNavigationTitle:(NSString *)title rightTitle:(NSString *)rightTitle rightAction:(SEL)rightAction leftTitle:(NSString *)leftTitle leftAction:(SEL)leftAction {
     self.navigationItem.title = title;
+    self.navigationItem.prompt = nil;
     self.navigationItem.hidesBackButton = YES;
     self.navigationItem.rightBarButtonItem = rightTitle ? [[UIBarButtonItem alloc] initWithTitle:rightTitle style:UIBarButtonItemStylePlain target:self action:rightAction] : nil;
     self.navigationItem.leftBarButtonItem = leftTitle ? [[UIBarButtonItem alloc] initWithTitle:leftTitle style:UIBarButtonItemStylePlain target:self action:leftAction] : nil;
@@ -295,8 +355,9 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     [self clearScreenContents];
     self.screen = IPWScreenConversation;
     self.currentChat = chat;
-    NSString *chatName = [chat objectForKey:@"name"] ?: @"Conversa";
+    NSString *chatName = [self displayNameForChat:chat];
     [self configureNavigationTitle:chatName rightTitle:@"Conversas" rightAction:@selector(backToChatsTapped) leftTitle:nil leftAction:nil];
+    self.navigationItem.prompt = [self subtitleForChat:chat];
     self.navigationItem.leftBarButtonItem = [self menuBarButtonItem];
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
@@ -317,13 +378,40 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.messageField.returnKeyType = UIReturnKeySend;
     self.messageField.autocorrectionType = UITextAutocorrectionTypeDefault;
     self.messageField.autocapitalizationType = UITextAutocapitalizationTypeSentences;
+    self.messageField.layer.borderColor = [UIColor colorWithWhite:0.82 alpha:1.0].CGColor;
+    self.messageField.layer.borderWidth = 0.5;
+    self.messageField.layer.cornerRadius = 19.0;
+    self.messageField.backgroundColor = [UIColor whiteColor];
+    [self.messageField addTarget:self action:@selector(messageFieldEditingChanged:) forControlEvents:UIControlEventEditingChanged];
     [self.composerView addSubview:self.messageField];
-    self.sendButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.sendButton setTitle:@"Enviar" forState:UIControlStateNormal];
-    [self.sendButton setTitleColor:self.greenColor forState:UIControlStateNormal];
-    self.sendButton.titleLabel.font = [UIFont boldSystemFontOfSize:15.0];
-    [self.sendButton addTarget:self action:@selector(sendMessageTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.sendButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [self.sendButton setTitle:@"●" forState:UIControlStateNormal];
+    [self.sendButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.sendButton.titleLabel.font = [UIFont boldSystemFontOfSize:19.0];
+    self.sendButton.backgroundColor = self.greenColor;
+    self.sendButton.layer.cornerRadius = 22.0;
+    self.sendButton.accessibilityLabel = @"Segure para gravar áudio; toque para enviar texto";
+    [self.sendButton addTarget:self action:@selector(sendButtonTouchDown:) forControlEvents:UIControlEventTouchDown];
+    [self.sendButton addTarget:self action:@selector(sendButtonTouchUpInside:forEvent:) forControlEvents:UIControlEventTouchUpInside];
+    [self.sendButton addTarget:self action:@selector(sendButtonTouchUpOutside:forEvent:) forControlEvents:UIControlEventTouchUpOutside];
+    [self.sendButton addTarget:self action:@selector(sendButtonTouchCancelled:) forControlEvents:UIControlEventTouchCancel];
     [self.composerView addSubview:self.sendButton];
+    self.recordingCancelButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.recordingCancelButton setTitle:@"Cancelar" forState:UIControlStateNormal];
+    [self.recordingCancelButton setTitleColor:[UIColor colorWithRed:0.70 green:0.14 blue:0.14 alpha:1.0] forState:UIControlStateNormal];
+    self.recordingCancelButton.titleLabel.font = [UIFont boldSystemFontOfSize:12.0];
+    self.recordingCancelButton.hidden = YES;
+    [self.recordingCancelButton addTarget:self action:@selector(cancelAudioRecordingTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.composerView addSubview:self.recordingCancelButton];
+    self.recordingPulseView = [[UIView alloc] initWithFrame:CGRectZero];
+    self.recordingPulseView.backgroundColor = [UIColor colorWithRed:0.82 green:0.12 blue:0.12 alpha:1.0];
+    self.recordingPulseView.layer.cornerRadius = 5.0;
+    self.recordingPulseView.hidden = YES;
+    [self.composerView addSubview:self.recordingPulseView];
+    self.recordingStatusLabel = [self labelWithText:@"Gravando 00:00" font:[UIFont systemFontOfSize:13.0] color:[UIColor darkTextColor] alignment:NSTextAlignmentLeft];
+    self.recordingStatusLabel.hidden = YES;
+    [self.composerView addSubview:self.recordingStatusLabel];
+    [self updateSendButtonAppearance];
 
     [self loadMessagesForCurrentChat];
     [self markCurrentChatRead];
@@ -501,11 +589,14 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         self.searchBar.frame = CGRectMake(0.0, 0.0, width, 44.0);
         self.tableView.tableHeaderView = self.searchBar;
     } else if ([self.screen isEqualToString:IPWScreenConversation]) {
-        CGFloat composerHeight = 54.0;
+        CGFloat composerHeight = 60.0;
         CGFloat composerY = MAX(0.0, height - composerHeight - self.keyboardHeight);
         self.composerView.frame = CGRectMake(0.0, composerY, width, composerHeight);
-        self.messageField.frame = CGRectMake(10.0, 7.0, MAX(120.0, width - 92.0), 40.0);
-        self.sendButton.frame = CGRectMake(width - 78.0, 7.0, 70.0, 40.0);
+        self.messageField.frame = CGRectMake(10.0, 9.0, MAX(110.0, width - 82.0), 42.0);
+        self.sendButton.frame = CGRectMake(width - 58.0, 8.0, 48.0, 44.0);
+        self.recordingCancelButton.frame = CGRectMake(7.0, 10.0, 66.0, 40.0);
+        self.recordingPulseView.frame = CGRectMake(82.0, 25.0, 10.0, 10.0);
+        self.recordingStatusLabel.frame = CGRectMake(99.0, 15.0, MAX(80.0, width - 170.0), 30.0);
         self.tableView.frame = CGRectMake(0.0, 0.0, width, composerY);
     } else if ([self.screen isEqualToString:IPWScreenSettings] && self.formScrollView) {
         self.formScrollView.frame = self.view.bounds;
@@ -622,6 +713,10 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 }
 
 - (void)requestPath:(NSString *)path method:(NSString *)method body:(NSDictionary *)body completion:(IPWAPICompletion)completion {
+    [self requestPath:path method:method body:body timeoutInterval:25.0 completion:completion];
+}
+
+- (void)requestPath:(NSString *)path method:(NSString *)method body:(NSDictionary *)body timeoutInterval:(NSTimeInterval)timeoutInterval completion:(IPWAPICompletion)completion {
     NSString *base = self.serverAddress ?: @"";
     while ([base hasSuffix:@"/"]) base = [base substringToIndex:base.length - 1];
     NSURL *url = [NSURL URLWithString:[base stringByAppendingString:path]];
@@ -630,7 +725,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         completion(0, @{}, error);
         return;
     }
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:25.0];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:timeoutInterval];
     request.HTTPMethod = method;
     [request setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
     if (body) {
@@ -823,6 +918,24 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     }];
 }
 
+- (void)refreshCurrentChatName {
+    if (!self.currentChat || !self.panelAuthenticated) return;
+    NSString *chatID = [self.currentChat objectForKey:@"id"] ?: @"";
+    NSString *path = [NSString stringWithFormat:@"/api/chats?search=%@", [self encodedQueryValue:chatID]];
+    [self requestPath:path method:@"GET" body:nil completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
+        if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
+        if (statusCode < 200 || statusCode >= 300) return;
+        for (NSDictionary *chat in [body objectForKey:@"chats"]) {
+            if ([[chat objectForKey:@"id"] isEqualToString:chatID]) {
+                self.currentChat = chat;
+                self.navigationItem.title = [self displayNameForChat:chat];
+                self.navigationItem.prompt = [self subtitleForChat:chat];
+                return;
+            }
+        }
+    }];
+}
+
 - (void)loadMessagesForCurrentChat {
     if (!self.panelAuthenticated || ![self.screen isEqualToString:IPWScreenConversation] || !self.currentChat) return;
     NSString *chatID = [self.currentChat objectForKey:@"id"] ?: @"";
@@ -859,7 +972,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.sendButton.enabled = NO;
     [self.messageField resignFirstResponder];
     NSDictionary *body = @{@"chatId": [self.currentChat objectForKey:@"id"] ?: @"", @"text": text};
-    [self requestPath:@"/api/messages/send" method:@"POST" body:body completion:^(NSInteger statusCode, NSDictionary *response, NSError *error) {
+    [self requestPath:@"/api/messages/send" method:@"POST" body:body timeoutInterval:75.0 completion:^(NSInteger statusCode, NSDictionary *response, NSError *error) {
         self.sendButton.enabled = YES;
         if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
         if (statusCode < 200 || statusCode >= 300) {
@@ -870,6 +983,419 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         [self loadMessagesForCurrentChat];
         [self loadChatsWithSearch:self.searchBar.text ?: @""];
     }];
+}
+
+- (void)messageFieldEditingChanged:(UITextField *)textField {
+    [self updateSendButtonAppearance];
+}
+
+- (void)updateSendButtonAppearance {
+    if (!self.sendButton) return;
+    if (self.isRecording) {
+        [self.sendButton setTitle:@"■" forState:UIControlStateNormal];
+        self.sendButton.backgroundColor = [UIColor colorWithRed:0.78 green:0.12 blue:0.12 alpha:1.0];
+        self.sendButton.accessibilityLabel = @"Gravando; solte para enviar áudio";
+        return;
+    }
+    BOOL hasText = [[self.messageField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] length] > 0;
+    [self.sendButton setTitle:hasText ? @"↑" : @"●" forState:UIControlStateNormal];
+    self.sendButton.backgroundColor = self.greenColor;
+    self.sendButton.accessibilityLabel = hasText ? @"Enviar mensagem" : @"Segure para gravar áudio";
+}
+
+- (void)sendButtonTouchDown:(UIButton *)sender {
+    if (!self.panelAuthenticated || !self.currentChat || self.isRecording) return;
+    self.recordingPressActive = YES;
+    self.recordingHoldTriggered = NO;
+    [self.recordingHoldTimer invalidate];
+    self.recordingHoldTimer = nil;
+    NSString *text = [self.messageField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (text.length == 0) {
+        self.recordingHoldTimer = [NSTimer scheduledTimerWithTimeInterval:0.4 target:self selector:@selector(sendButtonHoldTimerFired:) userInfo:nil repeats:NO];
+    }
+}
+
+- (void)sendButtonHoldTimerFired:(NSTimer *)timer {
+    self.recordingHoldTimer = nil;
+    if (!self.recordingPressActive || !self.panelAuthenticated) return;
+    self.recordingHoldTriggered = YES;
+    AVAudioSession *audioSession = [AVAudioSession sharedInstance];
+    [audioSession requestRecordPermission:^(BOOL granted) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!self.recordingPressActive) return;
+            if (!granted) {
+                self.recordingPressActive = NO;
+                self.recordingHoldTriggered = NO;
+                [self updateSendButtonAppearance];
+                [self showAlertWithMessage:@"O WhatsPod precisa de acesso ao microfone para gravar áudio."];
+                return;
+            }
+            [self startAudioRecording];
+        });
+    }];
+}
+
+- (void)startAudioRecording {
+    NSError *sessionError = nil;
+    AVAudioSession *audioSession = [AVAudioSession sharedInstance];
+    [audioSession setCategory:AVAudioSessionCategoryPlayAndRecord error:&sessionError];
+    if (sessionError || ![audioSession setActive:YES error:&sessionError]) {
+        self.recordingPressActive = NO;
+        self.recordingHoldTriggered = NO;
+        [self showAlertWithMessage:sessionError.localizedDescription ?: @"Não foi possível ativar o microfone."];
+        return;
+    }
+    NSString *fileName = [NSString stringWithFormat:@"whatspod-voice-%@.m4a", [[NSUUID UUID] UUIDString]];
+    self.recordingFilePath = [NSTemporaryDirectory() stringByAppendingPathComponent:fileName];
+    NSURL *fileURL = [NSURL fileURLWithPath:self.recordingFilePath];
+    NSDictionary *settings = @{
+        AVFormatIDKey: @(kAudioFormatMPEG4AAC),
+        AVSampleRateKey: @44100,
+        AVNumberOfChannelsKey: @1,
+        AVEncoderBitRateKey: @64000,
+        AVEncoderAudioQualityKey: @(AVAudioQualityMedium)
+    };
+    NSError *recorderError = nil;
+    AVAudioRecorder *recorder = [[AVAudioRecorder alloc] initWithURL:fileURL settings:settings error:&recorderError];
+    recorder.meteringEnabled = YES;
+    if (!recorder || recorderError || ![recorder prepareToRecord] || ![recorder record]) {
+        self.recordingPressActive = NO;
+        self.recordingHoldTriggered = NO;
+        [self.audioRecorder stop];
+        self.audioRecorder = nil;
+        [[NSFileManager defaultManager] removeItemAtPath:self.recordingFilePath error:nil];
+        self.recordingFilePath = nil;
+        [self resetAudioSessionAfterRecording];
+        [self updateSendButtonAppearance];
+        [self showAlertWithMessage:recorderError.localizedDescription ?: @"Não foi possível iniciar a gravação."];
+        return;
+    }
+    self.audioRecorder = recorder;
+    [self.audioRecorder updateMeters];
+    self.isRecording = YES;
+    self.recordingStartedAt = [NSDate date];
+    self.messageField.hidden = YES;
+    self.recordingCancelButton.hidden = NO;
+    self.recordingStatusLabel.hidden = NO;
+    self.recordingPulseView.hidden = NO;
+    self.recordingPressActive = YES;
+    [self updateSendButtonAppearance];
+    CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    pulse.fromValue = @1.0;
+    pulse.toValue = @0.35;
+    pulse.duration = 0.65;
+    pulse.autoreverses = YES;
+    pulse.repeatCount = HUGE_VALF;
+    [self.recordingPulseView.layer addAnimation:pulse forKey:@"ipw.recordingPulse"];
+    [self.recordingDurationTimer invalidate];
+    self.recordingDurationTimer = [NSTimer scheduledTimerWithTimeInterval:0.2 target:self selector:@selector(updateRecordingDuration:) userInfo:nil repeats:YES];
+    [self updateRecordingDuration:nil];
+}
+
+- (void)updateRecordingDuration:(NSTimer *)timer {
+    if (!self.isRecording || !self.recordingStartedAt) return;
+    NSInteger seconds = MAX(0, (NSInteger)-[self.recordingStartedAt timeIntervalSinceNow]);
+    self.recordingStatusLabel.text = [NSString stringWithFormat:@"Gravando  %02ld:%02ld", (long)(seconds / 60), (long)(seconds % 60)];
+    [self.audioRecorder updateMeters];
+    float decibels = [self.audioRecorder averagePowerForChannel:0];
+    CGFloat level = MIN(1.0, MAX(0.0, (decibels + 50.0) / 50.0));
+    self.recordingPulseView.transform = CGAffineTransformMakeScale(0.8 + level * 0.7, 0.8 + level * 0.7);
+}
+
+- (void)sendButtonTouchUpInside:(UIButton *)sender forEvent:(UIEvent *)event {
+    [self.recordingHoldTimer invalidate];
+    self.recordingHoldTimer = nil;
+    self.recordingPressActive = NO;
+    if (self.isRecording) {
+        [self finishAudioRecordingAndSend];
+    } else if (!self.recordingHoldTriggered) {
+        [self sendMessageTapped];
+    }
+    self.recordingHoldTriggered = NO;
+}
+
+- (void)sendButtonTouchUpOutside:(UIButton *)sender forEvent:(UIEvent *)event {
+    [self.recordingHoldTimer invalidate];
+    self.recordingHoldTimer = nil;
+    BOOL cancel = NO;
+    UITouch *touch = [[event allTouches] anyObject];
+    if (touch && self.recordingCancelButton && !self.recordingCancelButton.hidden) {
+        CGPoint point = [touch locationInView:self.composerView];
+        cancel = CGRectContainsPoint(self.recordingCancelButton.frame, point);
+    }
+    self.recordingPressActive = NO;
+    if (self.isRecording) {
+        if (cancel) [self cancelAudioRecordingTapped];
+        else [self finishAudioRecordingAndSend];
+    }
+    self.recordingHoldTriggered = NO;
+}
+
+- (void)sendButtonTouchCancelled:(UIButton *)sender {
+    [self.recordingHoldTimer invalidate];
+    self.recordingHoldTimer = nil;
+    self.recordingPressActive = NO;
+    self.recordingHoldTriggered = NO;
+    if (self.isRecording) [self cancelAudioRecordingAndDeleteFile];
+}
+
+- (void)finishAudioRecordingAndSend {
+    if (!self.isRecording) return;
+    [self.recordingDurationTimer invalidate];
+    self.recordingDurationTimer = nil;
+    [self.audioRecorder stop];
+    self.audioRecorder = nil;
+    self.isRecording = NO;
+    self.recordingStartedAt = nil;
+    [self resetRecordingInterface];
+    [self resetAudioSessionAfterRecording];
+    NSString *path = [self.recordingFilePath copy];
+    self.recordingFilePath = nil;
+    [self uploadRecordedAudioAtPath:path];
+}
+
+- (void)resetRecordingInterface {
+    [self.recordingPulseView.layer removeAllAnimations];
+    self.recordingPulseView.transform = CGAffineTransformIdentity;
+    self.recordingPulseView.hidden = YES;
+    self.recordingStatusLabel.hidden = YES;
+    self.recordingCancelButton.hidden = YES;
+    self.messageField.hidden = NO;
+    self.recordingStatusLabel.text = @"Gravando  00:00";
+    [self updateSendButtonAppearance];
+    [self.view setNeedsLayout];
+}
+
+- (void)cancelAudioRecordingTapped {
+    self.recordingPressActive = NO;
+    self.recordingHoldTriggered = NO;
+    [self cancelAudioRecordingAndDeleteFile];
+}
+
+- (void)cancelAudioRecordingAndDeleteFile {
+    [self.recordingHoldTimer invalidate];
+    self.recordingHoldTimer = nil;
+    [self.recordingDurationTimer invalidate];
+    self.recordingDurationTimer = nil;
+    [self.audioRecorder stop];
+    self.audioRecorder = nil;
+    self.isRecording = NO;
+    self.recordingStartedAt = nil;
+    if (self.recordingFilePath.length > 0) [[NSFileManager defaultManager] removeItemAtPath:self.recordingFilePath error:nil];
+    self.recordingFilePath = nil;
+    [self resetRecordingInterface];
+    [self resetAudioSessionAfterRecording];
+}
+
+- (void)resetAudioSessionAfterRecording {
+    AVAudioSession *audioSession = [AVAudioSession sharedInstance];
+    [audioSession setActive:NO error:nil];
+    [audioSession setCategory:AVAudioSessionCategoryPlayback error:nil];
+}
+
+- (void)uploadRecordedAudioAtPath:(NSString *)path {
+    NSData *audioData = [NSData dataWithContentsOfFile:path];
+    if (path.length == 0 || audioData.length < 128 || !self.currentChat) {
+        if (path.length > 0) [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+        [self showAlertWithMessage:@"A gravação ficou vazia e não foi enviada."];
+        return;
+    }
+    NSString *boundary = [NSString stringWithFormat:@"----WhatsPodBoundary%@", [[NSUUID UUID] UUIDString]];
+    NSString *chatID = [self.currentChat objectForKey:@"id"] ?: @"";
+    NSMutableData *body = [NSMutableData data];
+    void (^appendString)(NSString *) = ^(NSString *value) { [body appendData:[value dataUsingEncoding:NSUTF8StringEncoding]]; };
+    appendString([NSString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"chatId\"\r\n\r\n%@\r\n", boundary, chatID]);
+    appendString([NSString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"voiceNote\"\r\n\r\ntrue\r\n", boundary]);
+    appendString([NSString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice-message.m4a\"\r\nContent-Type: audio/mp4\r\n\r\n", boundary]);
+    [body appendData:audioData];
+    appendString([NSString stringWithFormat:@"\r\n--%@--\r\n", boundary]);
+
+    NSString *base = self.serverAddress ?: @"";
+    while ([base hasSuffix:@"/"]) base = [base substringToIndex:base.length - 1];
+    NSURL *url = [NSURL URLWithString:[base stringByAppendingString:@"/api/media/upload"]];
+    if (!url) {
+        [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+        [self showAlertWithMessage:@"Endereço do servidor inválido."];
+        return;
+    }
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:90.0];
+    request.HTTPMethod = @"POST";
+    [request setValue:[NSString stringWithFormat:@"multipart/form-data; boundary=%@", boundary] forHTTPHeaderField:@"Content-Type"];
+    [request setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
+    request.HTTPBody = body;
+    self.sendButton.enabled = NO;
+    [self.sendButton setTitle:@"…" forState:UIControlStateNormal];
+    NSURLSessionDataTask *task = [self.urlSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger statusCode = [(NSHTTPURLResponse *)response statusCode];
+        NSDictionary *result = @{};
+        if (data.length > 0) {
+            id parsed = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingAllowFragments error:nil];
+            if ([parsed isKindOfClass:[NSDictionary class]]) result = parsed;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+            self.sendButton.enabled = YES;
+            [self updateSendButtonAppearance];
+            if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
+            if (error || statusCode < 200 || statusCode >= 300) {
+                [self showAlertWithMessage:[result objectForKey:@"error"] ?: error.localizedDescription ?: @"Não foi possível enviar o áudio."];
+                return;
+            }
+            [self loadMessagesForCurrentChat];
+            [self loadChatsWithSearch:self.searchBar.text ?: @""];
+        });
+    }];
+    [task resume];
+}
+
+- (void)playAudioMessageTapped:(UIButton *)sender {
+    NSString *mediaID = sender.accessibilityIdentifier;
+    if (mediaID.length == 0 || !self.panelAuthenticated) return;
+    if ([self.currentAudioMediaID isEqualToString:mediaID] && self.audioPlayer.isPlaying) {
+        [self.audioPlayer stop];
+        self.audioPlayer = nil;
+        self.currentAudioMediaID = nil;
+        self.currentAudioButton = nil;
+        [sender setTitle:@"Ouvir áudio" forState:UIControlStateNormal];
+        return;
+    }
+
+    [self.audioPlayer stop];
+    self.audioPlayer = nil;
+    AVAudioSession *playbackSession = [AVAudioSession sharedInstance];
+    [playbackSession setCategory:AVAudioSessionCategoryPlayback error:nil];
+    [playbackSession setActive:YES error:nil];
+    if (self.currentAudioButton && self.currentAudioButton != sender) [self.currentAudioButton setTitle:@"Ouvir áudio" forState:UIControlStateNormal];
+    self.currentAudioButton = sender;
+    self.currentAudioMediaID = mediaID;
+    sender.enabled = NO;
+    [sender setTitle:@"Carregando áudio…" forState:UIControlStateNormal];
+    NSString *path = [NSString stringWithFormat:@"/api/media/%@", [self encodedPathComponent:mediaID]];
+    NSURL *url = [NSURL URLWithString:[(self.serverAddress ?: @"") stringByAppendingFormat:@"%@", path]];
+    if (!url) {
+        sender.enabled = YES;
+        [sender setTitle:@"Ouvir áudio" forState:UIControlStateNormal];
+        self.currentAudioButton = nil;
+        [self showAlertWithMessage:@"Endereço do servidor inválido."];
+        return;
+    }
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:90.0];
+    [request setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
+    NSURLSessionDataTask *task = [self.urlSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger statusCode = [(NSHTTPURLResponse *)response statusCode];
+        NSDictionary *body = @{};
+        if (data.length > 0) {
+            id parsed = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingAllowFragments error:nil];
+            if ([parsed isKindOfClass:[NSDictionary class]]) body = parsed;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            sender.enabled = YES;
+            if (![self.currentAudioMediaID isEqualToString:mediaID]) return;
+            if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
+            if (error || statusCode < 200 || statusCode >= 300 || data.length == 0) {
+                self.currentAudioMediaID = nil;
+                [sender setTitle:@"Ouvir áudio" forState:UIControlStateNormal];
+                self.currentAudioButton = nil;
+                [self showAlertWithMessage:[body objectForKey:@"error"] ?: error.localizedDescription ?: @"Não foi possível carregar o áudio."];
+                return;
+            }
+            NSError *playerError = nil;
+            AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithData:data error:&playerError];
+            if (!player || playerError) {
+                self.currentAudioMediaID = nil;
+                [sender setTitle:@"Ouvir áudio" forState:UIControlStateNormal];
+                self.currentAudioButton = nil;
+                [self showAlertWithMessage:playerError.localizedDescription ?: @"O iPod não conseguiu decodificar este áudio."];
+                return;
+            }
+            self.audioPlayer = player;
+            self.audioPlayer.delegate = self;
+            [self.audioPlayer prepareToPlay];
+            if (![self.audioPlayer play]) {
+                self.audioPlayer = nil;
+                self.currentAudioMediaID = nil;
+                [sender setTitle:@"Ouvir áudio" forState:UIControlStateNormal];
+                self.currentAudioButton = nil;
+                [self showAlertWithMessage:@"Não foi possível iniciar a reprodução."];
+                return;
+            }
+            [sender setTitle:@"Parar áudio" forState:UIControlStateNormal];
+        });
+    }];
+    [task resume];
+}
+
+- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {
+    if (player == self.audioPlayer) {
+        [self.currentAudioButton setTitle:@"Ouvir áudio" forState:UIControlStateNormal];
+        self.currentAudioButton = nil;
+        self.audioPlayer = nil;
+        self.currentAudioMediaID = nil;
+    }
+}
+
+- (NSString *)imageCachePathForMediaID:(NSString *)mediaID {
+    if (mediaID.length != 64) return nil;
+    NSCharacterSet *invalidCharacters = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet];
+    if ([mediaID rangeOfCharacterFromSet:invalidCharacters].location != NSNotFound) return nil;
+    NSArray *directories = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *documents = [directories count] > 0 ? [directories objectAtIndex:0] : NSTemporaryDirectory();
+    NSString *mediaDirectory = [documents stringByAppendingPathComponent:@"WhatsPodMedia"];
+    NSError *directoryError = nil;
+    if (![[NSFileManager defaultManager] createDirectoryAtPath:mediaDirectory withIntermediateDirectories:YES attributes:nil error:&directoryError]) return nil;
+    return [mediaDirectory stringByAppendingPathComponent:mediaID];
+}
+
+- (void)downloadImageTapped:(UIButton *)sender {
+    NSString *mediaID = sender.accessibilityIdentifier;
+    if (mediaID.length == 0 || !self.panelAuthenticated || [self.downloadingImageIDs containsObject:mediaID]) return;
+    NSString *cachedPath = [self imageCachePathForMediaID:mediaID];
+    if (cachedPath && [[NSFileManager defaultManager] fileExistsAtPath:cachedPath]) {
+        [self.tableView reloadData];
+        return;
+    }
+    [self.downloadingImageIDs addObject:mediaID];
+    sender.enabled = NO;
+    [sender setTitle:@"Baixando…" forState:UIControlStateNormal];
+    NSString *path = [NSString stringWithFormat:@"/api/media/%@", [self encodedPathComponent:mediaID]];
+    NSURL *url = [NSURL URLWithString:[(self.serverAddress ?: @"") stringByAppendingString:path]];
+    if (!url) {
+        [self.downloadingImageIDs removeObject:mediaID];
+        sender.enabled = YES;
+        [sender setTitle:@"Baixar imagem" forState:UIControlStateNormal];
+        [self showAlertWithMessage:@"Endereço do servidor inválido."];
+        return;
+    }
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:90.0];
+    [request setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
+    NSURLSessionDataTask *task = [self.urlSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger statusCode = [(NSHTTPURLResponse *)response statusCode];
+        NSDictionary *body = @{};
+        if (data.length > 0) {
+            id parsed = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingAllowFragments error:nil];
+            if ([parsed isKindOfClass:[NSDictionary class]]) body = parsed;
+        }
+        NSString *contentType = [[(NSHTTPURLResponse *)response allHeaderFields][@"Content-Type"] lowercaseString];
+        UIImage *image = [data length] > 0 && [contentType hasPrefix:@"image/"] ? [UIImage imageWithData:data] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.downloadingImageIDs removeObject:mediaID];
+            if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
+            if (error || statusCode < 200 || statusCode >= 300 || !image) {
+                [self.tableView reloadData];
+                [self showAlertWithMessage:[body objectForKey:@"error"] ?: error.localizedDescription ?: @"Não foi possível baixar ou abrir esta imagem."];
+                return;
+            }
+            NSString *destination = [self imageCachePathForMediaID:mediaID];
+            NSError *writeError = nil;
+            if (!destination || ![data writeToFile:destination options:NSDataWritingAtomic error:&writeError]) {
+                [self.tableView reloadData];
+                [self showAlertWithMessage:writeError.localizedDescription ?: @"Não foi possível salvar a imagem no iPod."];
+                return;
+            }
+            [self.tableView reloadData];
+        });
+    }];
+    [task resume];
 }
 
 - (void)startPolling {
@@ -921,6 +1447,9 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         self.pairStatusLabel.text = @"O QR expirou após cerca de 60 segundos. Toque em Atualizar QR para gerar outro.";
         self.startPairingButton.hidden = YES;
         self.refreshQRButton.hidden = NO;
+    } else if ([type isEqualToString:@"contacts-updated"] || [type isEqualToString:@"chat-updated"]) {
+        if ([self.screen isEqualToString:IPWScreenChats]) [self loadChatsWithSearch:self.searchBar.text ?: @""];
+        else if ([self.screen isEqualToString:IPWScreenConversation] && [[data objectForKey:@"id"] isEqualToString:[self.currentChat objectForKey:@"id"]]) [self refreshCurrentChatName];
     } else if ([type isEqualToString:@"message"] || [type isEqualToString:@"history-sync"] || [type isEqualToString:@"message-status"]) {
         if ([self.screen isEqualToString:IPWScreenChats]) [self loadChatsWithSearch:self.searchBar.text ?: @""];
         else if ([self.screen isEqualToString:IPWScreenConversation]) {
@@ -1053,9 +1582,28 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 
 - (CGFloat)messageHeightForDictionary:(NSDictionary *)message width:(CGFloat)width {
     NSString *text = [message objectForKey:@"text"] ?: @"";
+    BOOL hasAudio = [[message objectForKey:@"media_kind"] isEqualToString:@"audio"] && [[message objectForKey:@"media_id"] length] > 0;
+    BOOL hasImage = [[message objectForKey:@"media_kind"] isEqualToString:@"image"] && [[message objectForKey:@"media_id"] length] > 0;
     CGFloat maxBodyWidth = MAX(120.0, width * 0.68 - 24.0);
-    CGRect bounds = [text boundingRectWithSize:CGSizeMake(maxBodyWidth, 2000.0) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:16.0]} context:nil];
-    return MAX(50.0, ceil(bounds.size.height) + 28.0);
+    if (hasAudio) {
+        NSInteger seconds = [[message objectForKey:@"media_duration"] integerValue];
+        text = seconds > 0 ? [NSString stringWithFormat:@"Áudio · %ld:%02ld", (long)(seconds / 60), (long)(seconds % 60)] : @"Mensagem de áudio";
+    } else if (hasImage && [text isEqualToString:@"[Imagem]"]) {
+        text = @"";
+    }
+    CGFloat textHeight = 0.0;
+    if (text.length > 0) {
+        CGRect bounds = [text boundingRectWithSize:CGSizeMake(maxBodyWidth, 2000.0) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:16.0]} context:nil];
+        textHeight = ceil(bounds.size.height) + 2.0;
+    }
+    CGFloat contentHeight = 7.0 + textHeight;
+    if (hasAudio) contentHeight += 32.0;
+    if (hasImage) {
+        contentHeight += 150.0;
+        NSString *cachePath = [self imageCachePathForMediaID:[message objectForKey:@"media_id"]];
+        if (!cachePath || ![[NSFileManager defaultManager] fileExistsAtPath:cachePath]) contentHeight += 31.0;
+    }
+    return MAX(50.0, contentHeight + 24.0);
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -1070,7 +1618,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:chatReuse];
         if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:chatReuse];
         NSDictionary *chat = [self.chats objectAtIndex:(NSUInteger)indexPath.row];
-        cell.textLabel.text = [chat objectForKey:@"name"] ?: [chat objectForKey:@"id"];
+        cell.textLabel.text = [self displayNameForChat:chat];
         cell.textLabel.font = [UIFont boldSystemFontOfSize:16.0];
         cell.detailTextLabel.text = [chat objectForKey:@"last_message"] ?: @"";
         cell.detailTextLabel.textColor = [UIColor darkGrayColor];
@@ -1113,10 +1661,59 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 
     CGFloat bodyWidth = bubbleWidth - 20.0;
     NSString *text = [message objectForKey:@"text"] ?: @"";
-    CGRect bodyBounds = [text boundingRectWithSize:CGSizeMake(bodyWidth, 2000.0) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:16.0]} context:nil];
-    UILabel *bodyLabel = [self labelWithText:text font:[UIFont systemFontOfSize:16.0] color:[UIColor darkTextColor] alignment:NSTextAlignmentLeft];
-    bodyLabel.frame = CGRectMake(10.0, 7.0, bodyWidth, ceil(bodyBounds.size.height) + 2.0);
-    [bubble addSubview:bodyLabel];
+    BOOL hasAudio = [[message objectForKey:@"media_kind"] isEqualToString:@"audio"] && [[message objectForKey:@"media_id"] length] > 0;
+    BOOL hasImage = [[message objectForKey:@"media_kind"] isEqualToString:@"image"] && [[message objectForKey:@"media_id"] length] > 0;
+    if (hasAudio) {
+        NSInteger seconds = [[message objectForKey:@"media_duration"] integerValue];
+        text = seconds > 0 ? [NSString stringWithFormat:@"Áudio · %ld:%02ld", (long)(seconds / 60), (long)(seconds % 60)] : @"Mensagem de áudio";
+    } else if (hasImage && [text isEqualToString:@"[Imagem]"]) {
+        text = @"";
+    }
+    CGFloat contentY = 7.0;
+    if (text.length > 0) {
+        CGRect bodyBounds = [text boundingRectWithSize:CGSizeMake(bodyWidth, 2000.0) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:16.0]} context:nil];
+        UILabel *bodyLabel = [self labelWithText:text font:[UIFont systemFontOfSize:16.0] color:[UIColor darkTextColor] alignment:NSTextAlignmentLeft];
+        bodyLabel.frame = CGRectMake(10.0, contentY, bodyWidth, ceil(bodyBounds.size.height) + 2.0);
+        [bubble addSubview:bodyLabel];
+        contentY = CGRectGetMaxY(bodyLabel.frame) + 2.0;
+    }
+    if (hasAudio) {
+        UIButton *audioButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        [audioButton setTitle:@"Ouvir áudio" forState:UIControlStateNormal];
+        audioButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        audioButton.titleLabel.font = [UIFont systemFontOfSize:14.0];
+        audioButton.accessibilityIdentifier = [message objectForKey:@"media_id"];
+        [audioButton addTarget:self action:@selector(playAudioMessageTapped:) forControlEvents:UIControlEventTouchUpInside];
+        audioButton.frame = CGRectMake(8.0, contentY, bodyWidth, 30.0);
+        [bubble addSubview:audioButton];
+        contentY = CGRectGetMaxY(audioButton.frame) + 2.0;
+    }
+    if (hasImage) {
+        NSString *mediaID = [message objectForKey:@"media_id"];
+        NSString *cachePath = [self imageCachePathForMediaID:mediaID];
+        UIImage *image = cachePath ? [UIImage imageWithContentsOfFile:cachePath] : nil;
+        UIImageView *imageView = [[UIImageView alloc] initWithFrame:CGRectMake(10.0, contentY, bodyWidth, 150.0)];
+        imageView.backgroundColor = [UIColor colorWithWhite:0.91 alpha:1.0];
+        imageView.contentMode = UIViewContentModeScaleAspectFit;
+        imageView.clipsToBounds = YES;
+        imageView.layer.cornerRadius = 6.0;
+        imageView.image = image;
+        imageView.accessibilityLabel = image ? @"Imagem da conversa" : @"Imagem recebida. Toque em Baixar imagem para exibir.";
+        [bubble addSubview:imageView];
+        contentY = CGRectGetMaxY(imageView.frame) + 2.0;
+        if (!image) {
+            UIButton *downloadButton = [UIButton buttonWithType:UIButtonTypeSystem];
+            [downloadButton setTitle:[self.downloadingImageIDs containsObject:mediaID] ? @"Baixando…" : @"Baixar imagem" forState:UIControlStateNormal];
+            downloadButton.enabled = ![self.downloadingImageIDs containsObject:mediaID];
+            downloadButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+            downloadButton.titleLabel.font = [UIFont boldSystemFontOfSize:14.0];
+            downloadButton.accessibilityIdentifier = mediaID;
+            [downloadButton addTarget:self action:@selector(downloadImageTapped:) forControlEvents:UIControlEventTouchUpInside];
+            downloadButton.frame = CGRectMake(8.0, contentY, bodyWidth, 28.0);
+            [bubble addSubview:downloadButton];
+            contentY = CGRectGetMaxY(downloadButton.frame) + 2.0;
+        }
+    }
 
     NSNumber *timestamp = [message objectForKey:@"timestamp"];
     NSDate *date = [NSDate dateWithTimeIntervalSince1970:timestamp.doubleValue / 1000.0];
