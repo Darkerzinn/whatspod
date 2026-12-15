@@ -1,34 +1,21 @@
-# Funcionalidades e limitações
+# Recursos do WhatsPod
 
-## Implementadas no backend/API
+## Recursos da versão 0.3.0
 
-- Login local e sessão autenticada por cookie.
-- Início, estado, QR e logout da sessão Baileys; o QR fica disponível apenas para operador autenticado.
-- Reconexão controlada e persistência cifrada de credenciais e chaves.
-- Conversas persistidas em SQLite; mensagens recebidas/enviadas, histórico paginado e recibos básicos.
-- Sincronização local de nomes de contatos e grupos, com telefone/username usados como alternativas ao JID.
-- Envio e recebimento de texto; pesquisa simples em conversas.
-- Armazenamento local de metadados de áudio e imagem recebidos, com download sob demanda autenticado; Ogg/Opus é convertido para M4A e imagens WebP para JPEG com FFmpeg no computador servidor.
-- Upload de mídia com validação de tipo e limite de tamanho; a API também aceita áudio com `voiceNote=true` para envio nativo como nota de voz.
-- WebSocket autenticado para a interface web e endpoint de eventos consultável para clientes nativos.
+- **Contatos e grupos:** nomes sincronizados pelo Baileys aparecem na lista; os filtros **Todas**, **Pessoas** e **Grupos** separam conversas individuais e grupos já sincronizados.
+- **Fotos de perfil:** o backend consulta a miniatura de perfil do contato/grupo, valida e entrega a imagem por uma rota autenticada. A tela UIKit a guarda em cache e mostra iniciais quando a foto não existe ou falha.
+- **Ajustes de tela:** as configurações oferecem texto menor/padrão/maior e espaçamento compacto/padrão/amplo. As escolhas ficam no iPod e ajustam texto das mensagens, lista, faixa de conexão, campo e barras da conversa.
+- **Armazenamento:** a tela informa o cache local do iPod e o cache baixado do servidor. **Apagar mídia baixada** pede confirmação e remove cópias de imagens/avatares no app e arquivos de mídia derivados no servidor; não apaga conversas, sessão, credenciais nem referências às mídias no banco.
+- O cliente mantém envio/recebimento de texto, reprodução de áudio recebido, download de imagens para os balões, gravação e envio de notas de voz, pareamento QR e autenticação do painel.
 
-## Implementadas no cliente UIKit para iPod
+## Limites importantes
 
-- Configuração do endereço HTTPS e login com a senha do painel.
-- Após o login, a tela abre as conversas se o WhatsApp já estiver conectado; se não, retoma uma conexão em andamento ou inicia o pareamento por QR.
-- Exibição e atualização do QR de pareamento; a leitura é feita no WhatsApp do telefone principal em **Dispositivos conectados**.
-- Estado de conexão, lista/pesquisa de conversas, leitura de mensagens, envio de texto e atualização periódica de eventos.
-- Balões de conversa reorganizados, nomes sincronizados, reprodução de áudio e download de imagens recebidas; imagens baixadas são guardadas no cache privado do app e aparecem dentro da conversa.
-- Pressão longa no botão de envio inicia a gravação de áudio, mostra duração e nível/animação, permite cancelar ao deslizar para “Cancelar” e envia a gravação como nota de voz ao soltar.
-- Menu nativo para Início, Configurações e saídas separadas da sessão WhatsApp e do painel.
-- Splash screens e configuração `UILaunchImages` para iPod touch 5 em 640 × 1136 px (retrato) e 1136 × 640 px (paisagem), com validação executada no build e no `.deb` final.
+- **Chamadas de voz/vídeo:** ainda não são funcionais. A rota existente do backend devolve `501`; esta combinação de Baileys não implementa o fluxo de chamada de ponta a ponta e o iOS 9 não oferece WebRTC para construir o transporte de áudio no app. Não há botão que finja iniciar uma chamada.
+- **Status/Stories:** não são exibidos. A API disponível nesta integração não fornece à interface uma lista completa com mídia, expiração e estado de visualização; `fetchStatus` de perfil não é a mesma coisa que Stories.
+- A lista de pessoas representa conversas diretas já sincronizadas, não a agenda completa do iPod. O WhatsPod não cria/edita contatos do telefone.
+- Envio de fotos/vídeos da biblioteca, download de vídeos, busca no histórico, respostas, encaminhamentos, exclusões e notificações push continuam fora do cliente UIKit.
+- Cópias de áudio baixadas pelo cliente são reproduzidas em memória; o cache de áudio persistente está no servidor. A limpeza do servidor cobre somente nomes de arquivo reconhecidos como cache de mídia, preservando uploads e outros arquivos.
 
-## Ainda não implementadas no cliente UIKit
+## Versão e validação
 
-- Envio de imagens/vídeos selecionados da biblioteca, download de vídeos e miniaturas.
-- Busca dentro do histórico, respostas, encaminhamentos, exclusões e gestão real de contatos.
-- Notificações push e chamadas de voz/vídeo no iOS 9.
-
-O cliente UIKit substitui a WebView no aplicativo nativo; o frontend web continua disponível para navegadores compatíveis. A versão nativa 0.2.6 está no feed Cydia. O backend/API continua sendo iniciado no computador do usuário; FFmpeg no PATH é necessário para converter WebP em JPEG e Ogg/Opus em M4A. O teste de QR, áudio e mensagens reais exige um servidor iniciado e pareamento com uma conta própria.
-
-Nenhuma mensagem de conversa fictícia é adicionada pela aplicação. A lista fica vazia até conectar uma conta e receber/sincronizar mensagens.
+A versão pública atual é **0.3.0**. O backend permanece no computador do usuário. A compilação armv7/iOS 9 e os testes automatizados foram validados; a operação em iPod touch 5 real ainda requer instalação e validação física.

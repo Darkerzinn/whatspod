@@ -222,16 +222,22 @@ export async function createStore(filePath) {
     return row ? row.name : '';
   }
 
-  function listChats(search) {
+  function listChats(search, type) {
     const term = String(search || '').trim();
+    const filters = [];
     const query = `
       SELECT chats.*,
         COALESCE(NULLIF(contacts.phone_number, ''), CASE WHEN chats.id LIKE '%@s.whatsapp.net' THEN substr(chats.id, 1, instr(chats.id, '@') - 1) ELSE '' END, '') AS phone_number,
         COALESCE(contacts.username, '') AS username
       FROM chats LEFT JOIN contacts ON contacts.id = chats.id
     `;
-    if (!term) return db.prepare(query + ' ORDER BY chats.last_message_at DESC LIMIT 200').all();
-    return db.prepare(query + ` WHERE chats.name LIKE @term ESCAPE '\\' OR chats.id LIKE @term ESCAPE '\\' OR chats.last_message LIKE @term ESCAPE '\\' OR contacts.username LIKE @term ESCAPE '\\' OR contacts.phone_number LIKE @term ESCAPE '\\' ORDER BY chats.last_message_at DESC LIMIT 200`).all({ term: '%' + term.replace(/[%_]/g, '\\$&') + '%' });
+    if (type === 'groups') filters.push("chats.id LIKE '%@g.us'");
+    else if (type === 'contacts') filters.push("chats.id NOT LIKE '%@g.us' AND chats.id NOT LIKE '%@broadcast'");
+    if (term) filters.push("(chats.name LIKE @term ESCAPE '\\' OR chats.id LIKE @term ESCAPE '\\' OR chats.last_message LIKE @term ESCAPE '\\' OR contacts.username LIKE @term ESCAPE '\\' OR contacts.phone_number LIKE @term ESCAPE '\\')");
+    const where = filters.length ? ' WHERE ' + filters.join(' AND ') : '';
+    const sql = query + where + ' ORDER BY chats.last_message_at DESC LIMIT 200';
+    if (!term) return db.prepare(sql).all();
+    return db.prepare(sql).all({ term: '%' + term.replace(/[%_]/g, '\\$&') + '%' });
   }
 
   function listMessages(chatId, before, limit) {

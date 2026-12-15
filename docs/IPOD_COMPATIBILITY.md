@@ -1,29 +1,25 @@
-# Compatibilidade: iPod touch 5 / Safari iOS 9
+# Compatibilidade: iPod touch 5 e iOS 9
 
-## O que a plataforma oferece
+## Alvo nativo
 
-Pesquisa de documentação técnica e tabelas de compatibilidade confirmou: o Safari iOS 9 suporta ES5, WebSocket e Flexbox básico. Fetch, WebRTC/getUserMedia, MediaRecorder e Notifications API moderna não estão disponíveis. O iOS 9 também é anterior a Service Workers, push web e PWA moderna. O seletor de arquivos pode funcionar, mas `accept` não deve ser tratado como validação.
+O app usa Objective-C/UIKit, `NSURLSession` e AVFoundation; não carrega `WKWebView`. O destino é iPod touch 5 (armv7), deployment mínimo iOS 9.0 e tela de 320 × 568 pontos em retrato ou 568 × 320 em paisagem. As preferências de texto e densidade usam `NSUserDefaults` e controles disponíveis no iOS 9.
 
-## Decisões de implementação
+A compilação Theos usa os stubs armv7 do SDK `iPhoneOS16.5.sdk` com deployment iOS 9.0. O build valida o `Info.plist`, launch images de 4 polegadas e dimensões de retrato/paisagem. Isso valida o binário e o pacote, não substitui instalação num aparelho real.
 
-- Frontend sem bundler ou módulos: scripts clássicos em ES5, sem `let`, `const`, arrow functions, `async/await`, optional chaining ou nullish coalescing.
-- Transporte HTTP usa `XMLHttpRequest`; eventos usam WebSocket nativo e polling XHR como alternativa.
-- CSS tradicional com layout flexível e fallback simples; interface compacta para viewport de 320 × 568 pontos (640 × 1136 pixels em retrato; 1136 × 640 pixels em paisagem, a 2×).
-- O wrapper nativo declara launch images de 4 polegadas para retrato e paisagem; isso evita o enquadramento legado de 3,5 polegadas quando o iOS escolhe o modo de compatibilidade.
-- Áudio recebido poderá ser tocado apenas por ação explícita; gravação e chamada não são oferecidas.
-- Anexos são enviados ao backend depois de selecionados manualmente. O backend valida o MIME/extensão e o tamanho.
-- A instalação pode ser feita como atalho da página no Safari, mas não promete notificações, funcionamento offline ou tela cheia confiável em iOS 9.
+## Limites de recursos
 
-## Limites do relatório
+O iOS 9 não oferece WebRTC no Safari. O app é UIKit nativo, mas chamadas de voz ainda exigiriam sinalização e transporte de mídia compatíveis tanto no backend quanto no cliente. O serviço Baileys utilizado aqui não implementa uma chamada fim a fim; por isso o app não oferece controles falsos de viva-voz/desligar.
 
-Compatibilidade de APIs consultada em documentação/tabelas públicas; não houve teste em aparelho iPod touch real. Diferenças entre versões iOS 9.x, certificados HTTPS, bugs de WebSocket, armazenamento e memória precisam de validação manual. Um certificado atual pode não ser aceito pelo trust store antigo.
+Status/Stories requerem sincronização de mídia, expiração e estado de visualização; `fetchStatus` de perfil não equivale a buscar Stories. A integração atual não fornece esse fluxo para o app. Áudio recebido, gravação de nota de voz, imagens e fotos de perfil são recursos distintos e têm os próprios fluxos nativos/backend.
+
+O Safari iOS 9 é legado: scripts do frontend web permanecem ES5, HTTP usa XHR e eventos usam WebSocket com polling de alternativa. O app nativo não depende dessas limitações web para renderizar sua interface.
+
+## Validação pendente
+
+O código pode compilar para armv7/iOS 9, mas precisa ser instalado e testado no iPod touch 5/iOS 9.3.5 para validar certificado TLS, memória, teclado, rotação, microfone, downloads e desempenho. O trust store antigo pode rejeitar certificados atuais. Veja [plano de testes](TESTING.md).
 
 ## Referências técnicas
 
 - [ES5](https://caniuse.com/es5)
-- [Fetch](https://caniuse.com/fetch)
-- [WebSocket](https://caniuse.com/websockets)
-- [MediaRecorder](https://caniuse.com/mediarecorder)
 - [WebRTC no Safari](https://webrtchacks.com/safari-webrtc/)
-- [Notifications API](https://caniuse.com/notifications)
-- [Theos: implantação 32-bit](https://theos.dev/docs/32-bit-deployment)
+- [Theos — implantação 32-bit](https://theos.dev/docs/32-bit-deployment)

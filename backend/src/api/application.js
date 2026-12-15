@@ -1,5 +1,6 @@
 import express from 'express';
 import multer from 'multer';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { execFile } from 'node:child_process';
@@ -72,6 +73,57 @@ async function writeImageAsset(mediaDir, mediaId, media, info) {
   await fs.writeFile(outputPath, media.buffer, { mode: 0o600 });
   await fs.chmod(outputPath, 0o600).catch(function () {});
   return outputPath;
+}
+
+async function fetchProfilePicture(session, chatId) {
+  if (!session.getProfilePictureUrl) return null;
+  const source = await session.getProfilePictureUrl(chatId);
+  if (!source) return null;
+  const url = new URL(source);
+  if (url.protocol !== 'https:' || !(url.hostname === 'whatsapp.net' || url.hostname.endsWith('.whatsapp.net'))) {
+    throw new Error('O endereço da foto de perfil não pertence ao CDN HTTPS do WhatsApp.');
+  }
+  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(12000) });
+  if (!response.ok) throw new Error('Não foi possível carregar a foto de perfil do WhatsApp.');
+  const mimetype = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (!imageAssetInfo(mimetype)) throw new Error('O formato da foto de perfil não é compatível.');
+  const declaredLength = Number(response.headers.get('content-length') || 0);
+  if (declaredLength > 5 * 1024 * 1024) throw new Error('A foto de perfil excede o limite de 5 MB.');
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (!buffer.length || buffer.length > 5 * 1024 * 1024) throw new Error('A foto de perfil está vazia ou excede o limite de 5 MB.');
+  return { buffer, mimetype };
+}
+
+const MEDIA_CACHE_FILE = /^(?:[a-f0-9]{64}\.(?:jpg|png|gif|m4a|mp3|input|image\.webp)|avatar-[a-f0-9]{64}\.(?:jpg|png|gif))$/i;
+
+async function mediaCacheSummary(mediaDir) {
+  await fs.mkdir(mediaDir, { recursive: true, mode: 0o700 });
+  const entries = await fs.readdir(mediaDir, { withFileTypes: true });
+  let count = 0;
+  let bytes = 0;
+  for (const entry of entries) {
+    if (!entry.isFile() || !MEDIA_CACHE_FILE.test(entry.name)) continue;
+    const info = await fs.stat(path.join(mediaDir, entry.name));
+    count += 1;
+    bytes += info.size;
+  }
+  return { count, bytes };
+}
+
+async function clearMediaCache(mediaDir) {
+  await fs.mkdir(mediaDir, { recursive: true, mode: 0o700 });
+  const entries = await fs.readdir(mediaDir, { withFileTypes: true });
+  let removed = 0;
+  let bytes = 0;
+  for (const entry of entries) {
+    if (!entry.isFile() || !MEDIA_CACHE_FILE.test(entry.name)) continue;
+    const filePath = path.join(mediaDir, entry.name);
+    const info = await fs.stat(filePath);
+    await fs.rm(filePath, { force: true });
+    removed += 1;
+    bytes += info.size;
+  }
+  return { removed, bytes };
 }
 
 async function downloadStoredMedia(session, mediaId, kind) {
@@ -166,6 +218,7 @@ export function createApplication(options) {
   const frontendDir = options.frontendDir;
   const qrCode = options.qrCode;
   const callService = options.callService || new CallService();
+  const profilePictureFetcher = options.profilePictureFetcher || function (chatId) { return fetchProfilePicture(session, chatId); };
 
   app.disable('x-powered-by');
   app.set('trust proxy', false);
@@ -216,8 +269,52 @@ export function createApplication(options) {
   });
 
   app.get('/api/chats', function (req, res) {
-    const chats = store.listChats(String(req.query.search || '').slice(0, 100));
+    const type = String(req.query.type || 'all');
+    if (!['all', 'contacts', 'groups'].includes(type)) return res.status(400).json({ error: 'Filtro de conversas inválido.' });
+    const chats = store.listChats(String(req.query.search || '').slice(0, 100), type);
     res.json({ chats });
+  });
+  app.get('/api/chats/:chatId/avatar', async function (req, res) {
+    const chatId = String(req.params.chatId || '');
+    if (!chatId || chatId.length > 256 || !store.hasChat(chatId)) return res.status(404).json({ error: 'Conversa não encontrada.' });
+    const cacheKey = crypto.createHash('sha256').update(chatId).digest('hex');
+    const prefix = 'avatar-' + cacheKey + '.';
+    try {
+      await fs.mkdir(mediaDir, { recursive: true, mode: 0o700 });
+      const now = Date.now();
+      const entries = await fs.readdir(mediaDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.startsWith(prefix) || !MEDIA_CACHE_FILE.test(entry.name)) continue;
+        const filePath = path.join(mediaDir, entry.name);
+        const info = await fs.stat(filePath);
+        if (now - info.mtimeMs < 24 * 60 * 60 * 1000) {
+          const contentType = path.extname(entry.name) === '.png' ? 'image/png' : path.extname(entry.name) === '.gif' ? 'image/gif' : 'image/jpeg';
+          res.setHeader('Content-Type', contentType);
+          res.setHeader('Cache-Control', 'no-store, private');
+          return res.sendFile(filePath);
+        }
+        await fs.rm(filePath, { force: true });
+      }
+      const picture = await profilePictureFetcher(chatId);
+      if (!picture) return res.status(404).json({ error: 'Este contato não tem foto de perfil disponível.' });
+      const info = imageAssetInfo(picture.mimetype);
+      if (!info || !picture.buffer || picture.buffer.length > 5 * 1024 * 1024) return res.status(415).json({ error: 'Formato ou tamanho da foto de perfil não compatível.' });
+      const outputPath = await writeImageAsset(mediaDir, 'avatar-' + cacheKey, picture, info);
+      res.setHeader('Content-Type', info.contentType);
+      res.setHeader('Cache-Control', 'no-store, private');
+      return res.sendFile(outputPath);
+    } catch (error) {
+      const status = /não está conectado/i.test(error.message) ? 409 : /FFmpeg/i.test(error.message) ? 503 : 502;
+      return res.status(status).json({ error: error.message || 'Não foi possível carregar a foto de perfil.' });
+    }
+  });
+  app.get('/api/storage', async function (req, res) {
+    try { return res.json({ serverCache: await mediaCacheSummary(mediaDir) }); }
+    catch (error) { return res.status(500).json({ error: 'Não foi possível consultar o armazenamento do servidor.' }); }
+  });
+  app.post('/api/storage/clear', auth.requireSameOriginMutation, async function (req, res) {
+    try { return res.json({ serverCache: await clearMediaCache(mediaDir) }); }
+    catch (error) { return res.status(500).json({ error: 'Não foi possível limpar o cache de mídia do servidor.' }); }
   });
   app.get('/api/messages/:chatId', function (req, res) {
     const chatId = String(req.params.chatId || '');

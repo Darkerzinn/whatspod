@@ -326,6 +326,12 @@ export class WhatsAppConnection extends EventEmitter {
     return this.downloadReceivedMedia(mediaId);
   }
 
+  async getProfilePictureUrl(chatId) {
+    if (!this.socket || this.status !== 'connected') throw new Error('WhatsApp não está conectado para carregar a foto de perfil.');
+    if (typeof this.socket.profilePictureUrl !== 'function') return null;
+    return this.socket.profilePictureUrl(String(chatId || ''), 'preview', 10000);
+  }
+
   async sendText(chatId, text) {
     if (!this.socket || this.status !== 'connected') throw new Error('WhatsApp não está conectado.');
     if (!this.store.hasChat(chatId)) throw new Error('Conversa não encontrada na lista sincronizada.');

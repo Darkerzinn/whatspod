@@ -116,3 +116,20 @@ Description: Cliente nativo para iPod touch que acessa o backend do projeto por 
 Author: Carlos Eduardo
 Name: WhatsPod
 Icon: https://darkerzinn.github.io/whatspod/cydia/CydiaIcon.png
+
+Package: com.sixxdesign.ipodwhatsapp
+Version: 0.3.0
+Architecture: iphoneos-arm
+Maintainer: Carlos Eduardo
+Installed-Size: 428
+Depends: firmware (>= 9.0)
+Filename: debs/com.sixxdesign.ipodwhatsapp_0.3.0_iphoneos-arm.deb
+Size: 275390
+MD5sum: ca6680c8b5754f78d2783586647ef574
+SHA1: 33b6224ed4bba67fa7730e34c6f8e234422bf2e0
+SHA256: 909c320559f35790cacdb404446a80d6a060cc5b2a0bb230a62139a1e5affd22
+Section: Applications
+Description: Cliente nativo para iPod touch que acessa o backend do projeto por HTTPS.
+Author: Carlos Eduardo
+Name: WhatsPod
+Icon: https://darkerzinn.github.io/whatspod/cydia/CydiaIcon.png

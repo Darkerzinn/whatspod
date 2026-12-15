@@ -209,7 +209,59 @@ test('contatos atualizam o nome da conversa e publicam telefone e username sem s
   assert.equal(store.listChats('carlos_user').length, 1);
   store.saveChat({ id: '123@g.us', subject: 'Grupo de teste' });
   assert.equal(store.getChatName('123@g.us'), 'Grupo de teste');
+  assert.equal(store.listChats('', 'groups').length, 1);
+  assert.equal(store.listChats('', 'contacts').length, 1);
   store.close();
+});
+
+test('avatar autenticado e limpeza de armazenamento removem somente cache de mídia conhecido', async function (t) {
+  const mediaDir = path.join(root, 'storage-api-media');
+  await fs.mkdir(mediaDir, { recursive: true });
+  const cachedImage = 'a'.repeat(64) + '.jpg';
+  const cachedAudio = 'b'.repeat(64) + '.m4a';
+  const unrelatedUpload = '1700000000000-upload.jpg';
+  await fs.writeFile(path.join(mediaDir, cachedImage), Buffer.from('img'));
+  await fs.writeFile(path.join(mediaDir, cachedAudio), Buffer.from('audio'));
+  await fs.writeFile(path.join(mediaDir, unrelatedUpload), Buffer.from('keep'));
+  const auth = createHttpAuth({ password: 'storage-password' });
+  const avatarBytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const store = {
+    listChats: function () { return []; },
+    hasChat: function (id) { return id === '123@s.whatsapp.net'; }
+  };
+  const built = createApplication({
+    auth,
+    session: createFakeSession(),
+    store,
+    mediaDir,
+    frontendDir: path.resolve('frontend'),
+    qrCode: QRCode,
+    profilePictureFetcher: async function () { return { buffer: avatarBytes, mimetype: 'image/jpeg' }; }
+  });
+  const server = http.createServer(built.app);
+  await new Promise(function (resolve) { server.listen(0, '127.0.0.1', resolve); });
+  t.after(async function () { await new Promise(function (resolve) { server.close(resolve); }); });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  assert.equal((await fetch(base + '/api/storage')).status, 401);
+  const login = await fetch(base + '/api/auth/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: base }, body: JSON.stringify({ password: 'storage-password' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+
+  const avatar = await fetch(base + '/api/chats/123%40s.whatsapp.net/avatar', { headers: { Cookie: cookie } });
+  assert.equal(avatar.status, 200);
+  assert.match(avatar.headers.get('content-type'), /image\/jpeg/);
+  assert.deepEqual(Buffer.from(await avatar.arrayBuffer()), avatarBytes);
+
+  const before = await fetch(base + '/api/storage', { headers: { Cookie: cookie } });
+  assert.deepEqual((await before.json()).serverCache, { count: 3, bytes: 12 });
+  const cleared = await fetch(base + '/api/storage/clear', {
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: base }, body: JSON.stringify({})
+  });
+  assert.deepEqual((await cleared.json()).serverCache, { removed: 3, bytes: 12 });
+  assert.equal(await fs.stat(path.join(mediaDir, unrelatedUpload)).then(function () { return true; }), true);
+  const after = await fetch(base + '/api/storage', { headers: { Cookie: cookie } });
+  assert.deepEqual((await after.json()).serverCache, { count: 0, bytes: 0 });
 });
 
 test('o helper encerra um envio sem confirmação no prazo e sinaliza resultado incerto', async function () {

@@ -3,6 +3,8 @@
 #import <AVFoundation/AVFoundation.h>
 
 static NSString * const IPWServerURLDefaultsKey = @"IPWServerURL";
+static NSString * const IPWTextScaleDefaultsKey = @"IPWTextScale";
+static NSString * const IPWDensityScaleDefaultsKey = @"IPWDensityScale";
 static NSString * const IPWScreenServer = @"server";
 static NSString * const IPWScreenPair = @"pair";
 static NSString * const IPWScreenChats = @"chats";
@@ -57,6 +59,15 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 @property (nonatomic, strong) NSTimer *recordingHoldTimer;
 @property (nonatomic, strong) NSTimer *recordingDurationTimer;
 @property (nonatomic, strong) NSMutableSet *downloadingImageIDs;
+@property (nonatomic, strong) NSMutableDictionary *avatarImages;
+@property (nonatomic, strong) NSMutableSet *loadingAvatarIDs;
+@property (nonatomic, strong) NSMutableSet *unavailableAvatarIDs;
+@property (nonatomic, strong) UIView *chatHeaderView;
+@property (nonatomic, strong) UISegmentedControl *chatFilterControl;
+@property (nonatomic, strong) UISegmentedControl *textScaleControl;
+@property (nonatomic, strong) UISegmentedControl *densityScaleControl;
+@property (nonatomic, strong) UILabel *storageStatusLabel;
+@property (nonatomic, assign) NSInteger chatFilterIndex;
 @property (nonatomic, copy) NSString *recordingFilePath;
 @property (nonatomic, strong) NSDate *recordingStartedAt;
 @property (nonatomic, assign) BOOL recordingPressActive;
@@ -77,6 +88,11 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 - (void)cancelAudioRecordingAndDeleteFile;
 - (void)resetAudioSessionAfterRecording;
 - (NSString *)imageCachePathForMediaID:(NSString *)mediaID;
+- (NSString *)mediaCacheDirectoryPath;
+- (NSString *)avatarCachePathForChatID:(NSString *)chatID;
+- (CGFloat)textScale;
+- (CGFloat)densityScale;
+- (void)refreshStorageSummary;
 - (void)requestPath:(NSString *)path method:(NSString *)method body:(NSDictionary *)body timeoutInterval:(NSTimeInterval)timeoutInterval completion:(IPWAPICompletion)completion;
 @end
 
@@ -108,6 +124,13 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.chats = @[];
     self.messages = @[];
     self.downloadingImageIDs = [NSMutableSet set];
+    self.avatarImages = [NSMutableDictionary dictionary];
+    self.loadingAvatarIDs = [NSMutableSet set];
+    self.unavailableAvatarIDs = [NSMutableSet set];
+    self.chatFilterIndex = 0;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (![defaults objectForKey:IPWTextScaleDefaultsKey]) [defaults setFloat:1.0 forKey:IPWTextScaleDefaultsKey];
+    if (![defaults objectForKey:IPWDensityScaleDefaultsKey]) [defaults setFloat:1.0 forKey:IPWDensityScaleDefaultsKey];
     self.lastEventID = 0;
     self.sessionState = @{ @"status": @"disconnected", @"connected": @NO, @"qrAvailable": @NO };
 
@@ -124,6 +147,16 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     [self.recordingDurationTimer invalidate];
     [self.audioRecorder stop];
     [self.urlSession invalidateAndCancel];
+}
+
+- (CGFloat)textScale {
+    CGFloat value = [[NSUserDefaults standardUserDefaults] floatForKey:IPWTextScaleDefaultsKey];
+    return value > 0.0 ? MIN(1.2, MAX(0.8, value)) : 1.0;
+}
+
+- (CGFloat)densityScale {
+    CGFloat value = [[NSUserDefaults standardUserDefaults] floatForKey:IPWDensityScaleDefaultsKey];
+    return value > 0.0 ? MIN(1.15, MAX(0.82, value)) : 1.0;
 }
 
 - (BOOL)shouldAutorotate {
@@ -159,6 +192,8 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.refreshQRButton = nil;
     self.connectionStrip = nil;
     self.searchBar = nil;
+    self.chatHeaderView = nil;
+    self.chatFilterControl = nil;
     self.tableView = nil;
     self.composerView = nil;
     self.messageField = nil;
@@ -167,6 +202,9 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.recordingStatusLabel = nil;
     self.recordingPulseView = nil;
     self.settingsStatusLabel = nil;
+    self.storageStatusLabel = nil;
+    self.textScaleControl = nil;
+    self.densityScaleControl = nil;
     self.keyboardHeight = 0.0;
 }
 
@@ -342,11 +380,18 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectZero];
     [self.view addSubview:self.tableView];
 
+    self.chatHeaderView = [[UIView alloc] initWithFrame:CGRectZero];
+    self.chatFilterControl = [[UISegmentedControl alloc] initWithItems:@[@"Todas", @"Pessoas", @"Grupos"]];
+    self.chatFilterControl.selectedSegmentIndex = MIN(2, MAX(0, self.chatFilterIndex));
+    self.chatFilterControl.tintColor = self.greenColor;
+    [self.chatFilterControl addTarget:self action:@selector(chatFilterChanged:) forControlEvents:UIControlEventValueChanged];
+    [self.chatHeaderView addSubview:self.chatFilterControl];
     self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectZero];
     self.searchBar.delegate = self;
     self.searchBar.placeholder = @"Pesquisar conversas";
     self.searchBar.barTintColor = self.lightBackgroundColor;
-    self.tableView.tableHeaderView = self.searchBar;
+    [self.chatHeaderView addSubview:self.searchBar];
+    self.tableView.tableHeaderView = self.chatHeaderView;
     [self loadChatsWithSearch:@""];
 }
 
@@ -441,8 +486,47 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     UIButton *logoutButton = [self buttonWithTitle:@"Sair do painel" action:@selector(logoutPanelTapped) primary:YES];
     logoutButton.tag = 603;
     [self.formScrollView addSubview:logoutButton];
-    self.noticeLabel = [self labelWithText:@"Cliente UIKit nativo. O pareamento e as conversas usam o backend configurado." font:[UIFont systemFontOfSize:13.0] color:[UIColor darkGrayColor] alignment:NSTextAlignmentLeft];
+
+    UILabel *textScaleHeading = [self labelWithText:@"Tamanho do texto" font:[UIFont boldSystemFontOfSize:14.0] color:[UIColor darkTextColor] alignment:NSTextAlignmentLeft];
+    textScaleHeading.tag = 604;
+    [self.formScrollView addSubview:textScaleHeading];
+    self.textScaleControl = [[UISegmentedControl alloc] initWithItems:@[@"Menor", @"Padrão", @"Maior"]];
+    self.textScaleControl.tag = 605;
+    self.textScaleControl.tintColor = self.greenColor;
+    self.textScaleControl.selectedSegmentIndex = [self textScale] < 0.93 ? 0 : ([self textScale] > 1.07 ? 2 : 1);
+    [self.textScaleControl addTarget:self action:@selector(textScaleChanged:) forControlEvents:UIControlEventValueChanged];
+    [self.formScrollView addSubview:self.textScaleControl];
+
+    UILabel *densityHeading = [self labelWithText:@"Espaçamento e tamanho das barras" font:[UIFont boldSystemFontOfSize:14.0] color:[UIColor darkTextColor] alignment:NSTextAlignmentLeft];
+    densityHeading.tag = 606;
+    [self.formScrollView addSubview:densityHeading];
+    self.densityScaleControl = [[UISegmentedControl alloc] initWithItems:@[@"Compacto", @"Padrão", @"Amplo"]];
+    self.densityScaleControl.tag = 607;
+    self.densityScaleControl.tintColor = self.greenColor;
+    self.densityScaleControl.selectedSegmentIndex = [self densityScale] < 0.91 ? 0 : ([self densityScale] > 1.07 ? 2 : 1);
+    [self.densityScaleControl addTarget:self action:@selector(densityScaleChanged:) forControlEvents:UIControlEventValueChanged];
+    [self.formScrollView addSubview:self.densityScaleControl];
+
+    UILabel *callsNote = [self labelWithText:@"Ligações: indisponíveis nesta versão. O backend Baileys aqui não oferece uma chamada de voz completa e o iOS 9 não tem WebRTC para implementar o áudio de chamada no iPod." font:[UIFont systemFontOfSize:12.0] color:[UIColor darkGrayColor] alignment:NSTextAlignmentLeft];
+    callsNote.tag = 608;
+    [self.formScrollView addSubview:callsNote];
+    UILabel *statusNote = [self labelWithText:@"Status/Stories: não há um fluxo compatível nesta integração para listar mídia, expiração e visualizações. Não exibimos uma aba que pareça funcionar sem esses dados." font:[UIFont systemFontOfSize:12.0] color:[UIColor darkGrayColor] alignment:NSTextAlignmentLeft];
+    statusNote.tag = 609;
+    [self.formScrollView addSubview:statusNote];
+
+    UILabel *storageHeading = [self labelWithText:@"Armazenamento" font:[UIFont boldSystemFontOfSize:15.0] color:[UIColor darkTextColor] alignment:NSTextAlignmentLeft];
+    storageHeading.tag = 610;
+    [self.formScrollView addSubview:storageHeading];
+    self.storageStatusLabel = [self labelWithText:@"Consultando arquivos baixados…" font:[UIFont systemFontOfSize:12.0] color:[UIColor darkGrayColor] alignment:NSTextAlignmentLeft];
+    [self.formScrollView addSubview:self.storageStatusLabel];
+    UIButton *clearMediaButton = [self buttonWithTitle:@"Apagar mídia baixada" action:@selector(clearDownloadedMediaTapped) primary:NO];
+    clearMediaButton.tag = 611;
+    [self.formScrollView addSubview:clearMediaButton];
+
+    self.noticeLabel = [self labelWithText:@"O botão de armazenamento remove apenas cópias baixadas/cache no iPod e no servidor. Conversas, sessão do WhatsApp e mídia original não são apagadas." font:[UIFont systemFontOfSize:12.0] color:[UIColor darkGrayColor] alignment:NSTextAlignmentLeft];
     [self.formScrollView addSubview:self.noticeLabel];
+
+    [self refreshStorageSummary];
 
     [self requestPath:@"/api/session/status" method:@"GET" body:nil completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
         if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
@@ -453,6 +537,96 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
             self.settingsStatusLabel.text = error.localizedDescription ?: [body objectForKey:@"error"] ?: @"Não foi possível consultar o estado.";
         }
     }];
+}
+
+- (void)textScaleChanged:(UISegmentedControl *)sender {
+    NSArray *values = @[@0.85, @1.0, @1.15];
+    NSInteger index = MIN(2, MAX(0, sender.selectedSegmentIndex));
+    [[NSUserDefaults standardUserDefaults] setFloat:[[values objectAtIndex:(NSUInteger)index] floatValue] forKey:IPWTextScaleDefaultsKey];
+    [self.tableView reloadData];
+    [self.view setNeedsLayout];
+}
+
+- (void)densityScaleChanged:(UISegmentedControl *)sender {
+    NSArray *values = @[@0.82, @1.0, @1.15];
+    NSInteger index = MIN(2, MAX(0, sender.selectedSegmentIndex));
+    [[NSUserDefaults standardUserDefaults] setFloat:[[values objectAtIndex:(NSUInteger)index] floatValue] forKey:IPWDensityScaleDefaultsKey];
+    [self.tableView reloadData];
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
+}
+
+- (NSString *)formattedByteCount:(NSUInteger)bytes {
+    if (bytes < 1024) return [NSString stringWithFormat:@"%lu B", (unsigned long)bytes];
+    if (bytes < 1024 * 1024) return [NSString stringWithFormat:@"%.1f KB", (double)bytes / 1024.0];
+    return [NSString stringWithFormat:@"%.1f MB", (double)bytes / (1024.0 * 1024.0)];
+}
+
+- (NSDictionary *)localMediaCacheSummary {
+    NSString *directory = [self mediaCacheDirectoryPath];
+    NSArray *names = directory ? [[NSFileManager defaultManager] contentsOfDirectoryAtPath:directory error:nil] : nil;
+    NSUInteger count = 0;
+    unsigned long long bytes = 0;
+    for (NSString *name in names) {
+        BOOL validHash = name.length == 64 && [name rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location == NSNotFound;
+        BOOL validAvatar = [name hasPrefix:@"avatar-"] && [name hasSuffix:@".jpg"];
+        if (!validHash && !validAvatar) continue;
+        NSString *path = [directory stringByAppendingPathComponent:name];
+        NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
+        if ([attributes[NSFileType] isEqualToString:NSFileTypeRegular]) {
+            count += 1;
+            bytes += [attributes[NSFileSize] unsignedLongLongValue];
+        }
+    }
+    return @{ @"count": @(count), @"bytes": @(bytes) };
+}
+
+- (void)refreshStorageSummary {
+    if (!self.storageStatusLabel) return;
+    NSDictionary *local = [self localMediaCacheSummary];
+    self.storageStatusLabel.text = [NSString stringWithFormat:@"iPod: %@ em %lu arquivo(s)\nServidor: consultando…", [self formattedByteCount:[[local objectForKey:@"bytes"] unsignedIntegerValue]], (unsigned long)[[local objectForKey:@"count"] unsignedIntegerValue]];
+    [self requestPath:@"/api/storage" method:@"GET" body:nil completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
+        if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
+        NSDictionary *currentLocal = [self localMediaCacheSummary];
+        if (statusCode < 200 || statusCode >= 300) {
+            self.storageStatusLabel.text = [NSString stringWithFormat:@"iPod: %@ em %lu arquivo(s)\nServidor: indisponível (%@)", [self formattedByteCount:[[currentLocal objectForKey:@"bytes"] unsignedIntegerValue]], (unsigned long)[[currentLocal objectForKey:@"count"] unsignedIntegerValue], error.localizedDescription ?: [body objectForKey:@"error"] ?: @"falha de rede"];
+            return;
+        }
+        NSDictionary *server = [body objectForKey:@"serverCache"] ?: @{};
+        self.storageStatusLabel.text = [NSString stringWithFormat:@"iPod: %@ em %lu arquivo(s)\nServidor: %@ em %lu arquivo(s)", [self formattedByteCount:[[currentLocal objectForKey:@"bytes"] unsignedIntegerValue]], (unsigned long)[[currentLocal objectForKey:@"count"] unsignedIntegerValue], [self formattedByteCount:[[server objectForKey:@"bytes"] unsignedIntegerValue]], (unsigned long)[[server objectForKey:@"count"] unsignedIntegerValue]];
+    }];
+}
+
+- (void)clearDownloadedMediaTapped {
+    UIAlertController *confirmation = [UIAlertController alertControllerWithTitle:@"Apagar mídia baixada?" message:@"Remove imagens e fotos de perfil em cache no iPod, além das cópias de mídia baixadas no servidor. Conversas, arquivos originais, sessão do WhatsApp e credenciais permanecem." preferredStyle:UIAlertControllerStyleAlert];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Apagar cache" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        NSString *directory = [self mediaCacheDirectoryPath];
+        NSArray *names = directory ? [[NSFileManager defaultManager] contentsOfDirectoryAtPath:directory error:nil] : nil;
+        NSUInteger localRemoved = 0;
+        for (NSString *name in names) {
+            BOOL validHash = name.length == 64 && [name rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location == NSNotFound;
+            BOOL validAvatar = [name hasPrefix:@"avatar-"] && [name hasSuffix:@".jpg"];
+            if (!validHash && !validAvatar) continue;
+            NSString *filePath = [directory stringByAppendingPathComponent:name];
+            NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:filePath error:nil];
+            if (![attributes[NSFileType] isEqualToString:NSFileTypeRegular]) continue;
+            if ([[NSFileManager defaultManager] removeItemAtPath:filePath error:nil]) localRemoved += 1;
+        }
+        [self.avatarImages removeAllObjects];
+        [self.unavailableAvatarIDs removeAllObjects];
+        [self requestPath:@"/api/storage/clear" method:@"POST" body:@{} completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
+            if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
+            [self refreshStorageSummary];
+            if (statusCode < 200 || statusCode >= 300) {
+                [self showAlertWithMessage:[NSString stringWithFormat:@"Cache do iPod apagado (%lu arquivo(s)); não foi possível limpar o cache do servidor: %@", (unsigned long)localRemoved, error.localizedDescription ?: [body objectForKey:@"error"] ?: @"erro de comunicação"]];
+                return;
+            }
+            NSDictionary *server = [body objectForKey:@"serverCache"] ?: @{};
+            [self showAlertWithMessage:[NSString stringWithFormat:@"Cache apagado. iPod: %lu arquivo(s); servidor: %lu arquivo(s), %@.", (unsigned long)localRemoved, (unsigned long)[[server objectForKey:@"removed"] unsignedIntegerValue], [self formattedByteCount:[[server objectForKey:@"bytes"] unsignedIntegerValue]]]];
+        }];
+    }]];
+    [self presentViewController:confirmation animated:YES completion:nil];
 }
 
 - (void)stopQRPolling {
@@ -583,30 +757,53 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         self.startPairingButton.frame = CGRectMake(side, CGRectGetMaxY(instructions.frame) + 6.0, contentWidth, buttonHeight);
         self.refreshQRButton.frame = self.startPairingButton.frame;
     } else if ([self.screen isEqualToString:IPWScreenChats]) {
-        self.connectionStrip.frame = CGRectMake(0.0, 0.0, width, 26.0);
+        CGFloat density = [self densityScale];
+        CGFloat stripHeight = 26.0 * density;
+        CGFloat filterHeight = 34.0 * density;
+        CGFloat searchHeight = 44.0 * density;
+        self.connectionStrip.frame = CGRectMake(0.0, 0.0, width, stripHeight);
         self.connectionStrip.text = @"   ●  Conectado ao WhatsApp";
-        self.tableView.frame = CGRectMake(0.0, 26.0, width, height - 26.0);
-        self.searchBar.frame = CGRectMake(0.0, 0.0, width, 44.0);
-        self.tableView.tableHeaderView = self.searchBar;
+        self.connectionStrip.font = [UIFont systemFontOfSize:12.0 * [self textScale]];
+        self.tableView.frame = CGRectMake(0.0, stripHeight, width, height - stripHeight);
+        self.chatHeaderView.frame = CGRectMake(0.0, 0.0, width, filterHeight + searchHeight);
+        self.chatFilterControl.frame = CGRectMake(10.0, 1.0, width - 20.0, filterHeight - 2.0);
+        NSDictionary *filterAttributes = @{NSFontAttributeName: [UIFont systemFontOfSize:12.0 * [self textScale]]};
+        [self.chatFilterControl setTitleTextAttributes:filterAttributes forState:UIControlStateNormal];
+        [self.chatFilterControl setTitleTextAttributes:filterAttributes forState:UIControlStateSelected];
+        self.searchBar.frame = CGRectMake(0.0, filterHeight, width, searchHeight);
+        self.tableView.tableHeaderView = self.chatHeaderView;
     } else if ([self.screen isEqualToString:IPWScreenConversation]) {
-        CGFloat composerHeight = 60.0;
+        CGFloat density = [self densityScale];
+        CGFloat composerHeight = 60.0 * density;
         CGFloat composerY = MAX(0.0, height - composerHeight - self.keyboardHeight);
         self.composerView.frame = CGRectMake(0.0, composerY, width, composerHeight);
-        self.messageField.frame = CGRectMake(10.0, 9.0, MAX(110.0, width - 82.0), 42.0);
-        self.sendButton.frame = CGRectMake(width - 58.0, 8.0, 48.0, 44.0);
-        self.recordingCancelButton.frame = CGRectMake(7.0, 10.0, 66.0, 40.0);
-        self.recordingPulseView.frame = CGRectMake(82.0, 25.0, 10.0, 10.0);
-        self.recordingStatusLabel.frame = CGRectMake(99.0, 15.0, MAX(80.0, width - 170.0), 30.0);
+        self.messageField.frame = CGRectMake(10.0, 9.0 * density, MAX(110.0, width - 82.0), 42.0 * density);
+        self.messageField.font = [UIFont systemFontOfSize:16.0 * [self textScale]];
+        self.sendButton.frame = CGRectMake(width - 58.0, 8.0 * density, 48.0, 44.0 * density);
+        self.sendButton.layer.cornerRadius = 22.0 * density;
+        self.recordingCancelButton.frame = CGRectMake(7.0, 10.0 * density, 66.0, 40.0 * density);
+        self.recordingPulseView.frame = CGRectMake(82.0, 25.0 * density, 10.0 * density, 10.0 * density);
+        self.recordingStatusLabel.frame = CGRectMake(99.0, 15.0 * density, MAX(80.0, width - 170.0), 30.0 * density);
+        self.recordingStatusLabel.font = [UIFont systemFontOfSize:13.0 * [self textScale]];
         self.tableView.frame = CGRectMake(0.0, 0.0, width, composerY);
     } else if ([self.screen isEqualToString:IPWScreenSettings] && self.formScrollView) {
         self.formScrollView.frame = self.view.bounds;
-        self.formScrollView.contentSize = CGSizeMake(width, 390.0);
-        self.formHeadingLabel.frame = CGRectMake(side, 24.0, contentWidth, 34.0);
-        self.settingsStatusLabel.frame = CGRectMake(side, 72.0, contentWidth, 58.0);
-        ((UIView *)[self.formScrollView viewWithTag:601]).frame = CGRectMake(side, 148.0, contentWidth, 46.0);
-        ((UIView *)[self.formScrollView viewWithTag:602]).frame = CGRectMake(side, 207.0, contentWidth, 46.0);
-        ((UIView *)[self.formScrollView viewWithTag:603]).frame = CGRectMake(side, 266.0, contentWidth, 46.0);
-        self.noticeLabel.frame = CGRectMake(side, 326.0, contentWidth, 48.0);
+        self.formScrollView.contentSize = CGSizeMake(width, 760.0);
+        self.formHeadingLabel.frame = CGRectMake(side, 14.0, contentWidth, 30.0);
+        self.settingsStatusLabel.frame = CGRectMake(side, 48.0, contentWidth, 45.0);
+        ((UIView *)[self.formScrollView viewWithTag:604]).frame = CGRectMake(side, 101.0, contentWidth, 20.0);
+        ((UIView *)[self.formScrollView viewWithTag:605]).frame = CGRectMake(side, 123.0, contentWidth, 32.0);
+        ((UIView *)[self.formScrollView viewWithTag:606]).frame = CGRectMake(side, 164.0, contentWidth, 20.0);
+        ((UIView *)[self.formScrollView viewWithTag:607]).frame = CGRectMake(side, 186.0, contentWidth, 32.0);
+        ((UIView *)[self.formScrollView viewWithTag:608]).frame = CGRectMake(side, 226.0, contentWidth, 56.0);
+        ((UIView *)[self.formScrollView viewWithTag:609]).frame = CGRectMake(side, 284.0, contentWidth, 58.0);
+        ((UIView *)[self.formScrollView viewWithTag:610]).frame = CGRectMake(side, 350.0, contentWidth, 22.0);
+        self.storageStatusLabel.frame = CGRectMake(side, 374.0, contentWidth, 42.0);
+        ((UIView *)[self.formScrollView viewWithTag:611]).frame = CGRectMake(side, 419.0, contentWidth, 44.0);
+        ((UIView *)[self.formScrollView viewWithTag:601]).frame = CGRectMake(side, 474.0, contentWidth, 44.0);
+        ((UIView *)[self.formScrollView viewWithTag:602]).frame = CGRectMake(side, 526.0, contentWidth, 44.0);
+        ((UIView *)[self.formScrollView viewWithTag:603]).frame = CGRectMake(side, 578.0, contentWidth, 44.0);
+        self.noticeLabel.frame = CGRectMake(side, 631.0, contentWidth, 62.0);
     }
 }
 
@@ -904,8 +1101,10 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 
 - (void)loadChatsWithSearch:(NSString *)search {
     if (!self.panelAuthenticated || ![self.screen isEqualToString:IPWScreenChats]) return;
-    NSString *path = @"/api/chats";
-    if (search.length > 0) path = [path stringByAppendingFormat:@"?search=%@", [self encodedQueryValue:search]];
+    NSArray *types = @[@"all", @"contacts", @"groups"];
+    NSString *type = [types objectAtIndex:(NSUInteger)MIN(2, MAX(0, self.chatFilterIndex))];
+    NSString *path = [NSString stringWithFormat:@"/api/chats?type=%@", type];
+    if (search.length > 0) path = [path stringByAppendingFormat:@"&search=%@", [self encodedQueryValue:search]];
     [self requestPath:path method:@"GET" body:nil completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
         if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
         if (statusCode < 200 || statusCode >= 300) {
@@ -916,6 +1115,11 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         self.chats = [result isKindOfClass:[NSArray class]] ? result : @[];
         [self.tableView reloadData];
     }];
+}
+
+- (void)chatFilterChanged:(UISegmentedControl *)sender {
+    self.chatFilterIndex = sender.selectedSegmentIndex;
+    [self loadChatsWithSearch:self.searchBar.text ?: @""];
 }
 
 - (void)refreshCurrentChatName {
@@ -1338,12 +1542,93 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     if (mediaID.length != 64) return nil;
     NSCharacterSet *invalidCharacters = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet];
     if ([mediaID rangeOfCharacterFromSet:invalidCharacters].location != NSNotFound) return nil;
+    NSString *mediaDirectory = [self mediaCacheDirectoryPath];
+    return mediaDirectory ? [mediaDirectory stringByAppendingPathComponent:mediaID] : nil;
+}
+
+- (NSString *)mediaCacheDirectoryPath {
     NSArray *directories = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     NSString *documents = [directories count] > 0 ? [directories objectAtIndex:0] : NSTemporaryDirectory();
     NSString *mediaDirectory = [documents stringByAppendingPathComponent:@"WhatsPodMedia"];
     NSError *directoryError = nil;
     if (![[NSFileManager defaultManager] createDirectoryAtPath:mediaDirectory withIntermediateDirectories:YES attributes:nil error:&directoryError]) return nil;
-    return [mediaDirectory stringByAppendingPathComponent:mediaID];
+    return mediaDirectory;
+}
+
+- (NSString *)avatarCachePathForChatID:(NSString *)chatID {
+    if (chatID.length == 0) return nil;
+    NSString *encoded = [[chatID dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+    encoded = [[encoded stringByReplacingOccurrencesOfString:@"+" withString:@"-"] stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    encoded = [encoded stringByReplacingOccurrencesOfString:@"=" withString:@""];
+    NSString *directory = [self mediaCacheDirectoryPath];
+    return directory ? [directory stringByAppendingPathComponent:[NSString stringWithFormat:@"avatar-%@.jpg", encoded]] : nil;
+}
+
+- (UIImage *)placeholderAvatarForChat:(NSDictionary *)chat {
+    CGFloat side = 48.0;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0.0);
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    CGContextSetFillColorWithColor(context, self.greenColor.CGColor);
+    CGContextFillEllipseInRect(context, CGRectMake(0.0, 0.0, side, side));
+    NSString *name = [self displayNameForChat:chat];
+    NSArray *parts = [name componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSMutableString *initials = [NSMutableString string];
+    for (NSString *part in parts) {
+        if (part.length == 0) continue;
+        [initials appendString:[[part substringToIndex:1] uppercaseString]];
+        if (initials.length == 2) break;
+    }
+    if (initials.length == 0) [initials appendString:@"?"];
+    NSDictionary *attributes = @{NSFontAttributeName: [UIFont boldSystemFontOfSize:16.0], NSForegroundColorAttributeName: [UIColor whiteColor]};
+    CGSize textSize = [initials sizeWithAttributes:attributes];
+    [initials drawAtPoint:CGPointMake((side - textSize.width) / 2.0, (side - textSize.height) / 2.0) withAttributes:attributes];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+- (void)loadAvatarForChatID:(NSString *)chatID {
+    if (!self.panelAuthenticated || chatID.length == 0 || [self.avatarImages objectForKey:chatID] || [self.loadingAvatarIDs containsObject:chatID] || [self.unavailableAvatarIDs containsObject:chatID]) return;
+    NSString *cachePath = [self avatarCachePathForChatID:chatID];
+    UIImage *cached = cachePath ? [UIImage imageWithContentsOfFile:cachePath] : nil;
+    if (cached) {
+        [self.avatarImages setObject:cached forKey:chatID];
+        return;
+    }
+    [self.loadingAvatarIDs addObject:chatID];
+    NSString *path = [NSString stringWithFormat:@"/api/chats/%@/avatar", [self encodedPathComponent:chatID]];
+    NSURL *url = [NSURL URLWithString:[(self.serverAddress ?: @"") stringByAppendingString:path]];
+    if (!url) {
+        [self.loadingAvatarIDs removeObject:chatID];
+        [self.unavailableAvatarIDs addObject:chatID];
+        return;
+    }
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:20.0];
+    [request setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
+    NSURLSessionDataTask *task = [self.urlSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger statusCode = [(NSHTTPURLResponse *)response statusCode];
+        NSString *contentType = [[(NSHTTPURLResponse *)response allHeaderFields][@"Content-Type"] lowercaseString];
+        UIImage *image = data.length > 0 && [contentType hasPrefix:@"image/"] ? [UIImage imageWithData:data] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.loadingAvatarIDs removeObject:chatID];
+            if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
+            if (!error && statusCode >= 200 && statusCode < 300 && image) {
+                NSString *destination = [self avatarCachePathForChatID:chatID];
+                if (destination && [data writeToFile:destination atomically:YES]) [self.avatarImages setObject:image forKey:chatID];
+                else [self.unavailableAvatarIDs addObject:chatID];
+            } else {
+                [self.unavailableAvatarIDs addObject:chatID];
+            }
+            for (NSUInteger index = 0; index < self.chats.count; index++) {
+                if ([[[self.chats objectAtIndex:index] objectForKey:@"id"] isEqualToString:chatID]) {
+                    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:(NSInteger)index inSection:0];
+                    [self.tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+                    break;
+                }
+            }
+        });
+    }];
+    [task resume];
 }
 
 - (void)downloadImageTapped:(UIButton *)sender {
@@ -1581,6 +1866,8 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 }
 
 - (CGFloat)messageHeightForDictionary:(NSDictionary *)message width:(CGFloat)width {
+    CGFloat density = [self densityScale];
+    CGFloat fontSize = 16.0 * [self textScale];
     NSString *text = [message objectForKey:@"text"] ?: @"";
     BOOL hasAudio = [[message objectForKey:@"media_kind"] isEqualToString:@"audio"] && [[message objectForKey:@"media_id"] length] > 0;
     BOOL hasImage = [[message objectForKey:@"media_kind"] isEqualToString:@"image"] && [[message objectForKey:@"media_id"] length] > 0;
@@ -1593,23 +1880,23 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     }
     CGFloat textHeight = 0.0;
     if (text.length > 0) {
-        CGRect bounds = [text boundingRectWithSize:CGSizeMake(maxBodyWidth, 2000.0) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:16.0]} context:nil];
+        CGRect bounds = [text boundingRectWithSize:CGSizeMake(maxBodyWidth, 2000.0) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:fontSize]} context:nil];
         textHeight = ceil(bounds.size.height) + 2.0;
     }
-    CGFloat contentHeight = 7.0 + textHeight;
-    if (hasAudio) contentHeight += 32.0;
+    CGFloat contentHeight = 7.0 * density + textHeight;
+    if (hasAudio) contentHeight += 32.0 * density;
     if (hasImage) {
-        contentHeight += 150.0;
+        contentHeight += 150.0 * density;
         NSString *cachePath = [self imageCachePathForMediaID:[message objectForKey:@"media_id"]];
-        if (!cachePath || ![[NSFileManager defaultManager] fileExistsAtPath:cachePath]) contentHeight += 31.0;
+        if (!cachePath || ![[NSFileManager defaultManager] fileExistsAtPath:cachePath]) contentHeight += 31.0 * density;
     }
-    return MAX(50.0, contentHeight + 24.0);
+    return MAX(50.0 * density, contentHeight + 24.0 * density);
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if ([self.screen isEqualToString:IPWScreenChats]) return 68.0;
+    if ([self.screen isEqualToString:IPWScreenChats]) return 68.0 * [self densityScale];
     NSDictionary *message = [self.messages objectAtIndex:(NSUInteger)indexPath.row];
-    return [self messageHeightForDictionary:message width:tableView.bounds.size.width] + 8.0;
+    return [self messageHeightForDictionary:message width:tableView.bounds.size.width] + 8.0 * [self densityScale];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -1618,17 +1905,29 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:chatReuse];
         if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:chatReuse];
         NSDictionary *chat = [self.chats objectAtIndex:(NSUInteger)indexPath.row];
+        NSString *chatID = [chat objectForKey:@"id"] ?: @"";
         cell.textLabel.text = [self displayNameForChat:chat];
-        cell.textLabel.font = [UIFont boldSystemFontOfSize:16.0];
+        cell.textLabel.font = [UIFont boldSystemFontOfSize:16.0 * [self textScale]];
         cell.detailTextLabel.text = [chat objectForKey:@"last_message"] ?: @"";
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:13.0 * [self textScale]];
         cell.detailTextLabel.textColor = [UIColor darkGrayColor];
         cell.detailTextLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        UIImage *avatar = [self.avatarImages objectForKey:chatID];
+        if (!avatar) {
+            NSString *avatarPath = [self avatarCachePathForChatID:chatID];
+            avatar = avatarPath ? [UIImage imageWithContentsOfFile:avatarPath] : nil;
+            if (avatar) [self.avatarImages setObject:avatar forKey:chatID];
+        }
+        cell.imageView.image = avatar ?: [self placeholderAvatarForChat:chat];
+        cell.imageView.contentMode = UIViewContentModeScaleAspectFill;
+        cell.imageView.layer.cornerRadius = 22.0 * [self densityScale];
+        cell.imageView.layer.masksToBounds = YES;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         NSInteger unread = [[chat objectForKey:@"unread_count"] integerValue];
         if (unread > 0) {
             UILabel *badge = [[UILabel alloc] initWithFrame:CGRectMake(0.0, 0.0, 28.0, 24.0)];
             badge.text = [NSString stringWithFormat:@"%ld", (long)unread];
-            badge.font = [UIFont boldSystemFontOfSize:12.0];
+            badge.font = [UIFont boldSystemFontOfSize:12.0 * [self textScale]];
             badge.textColor = [UIColor whiteColor];
             badge.textAlignment = NSTextAlignmentCenter;
             badge.backgroundColor = self.greenColor;
@@ -1669,10 +1968,12 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     } else if (hasImage && [text isEqualToString:@"[Imagem]"]) {
         text = @"";
     }
-    CGFloat contentY = 7.0;
+    CGFloat density = [self densityScale];
+    CGFloat fontSize = 16.0 * [self textScale];
+    CGFloat contentY = 7.0 * density;
     if (text.length > 0) {
-        CGRect bodyBounds = [text boundingRectWithSize:CGSizeMake(bodyWidth, 2000.0) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:16.0]} context:nil];
-        UILabel *bodyLabel = [self labelWithText:text font:[UIFont systemFontOfSize:16.0] color:[UIColor darkTextColor] alignment:NSTextAlignmentLeft];
+        CGRect bodyBounds = [text boundingRectWithSize:CGSizeMake(bodyWidth, 2000.0) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:fontSize]} context:nil];
+        UILabel *bodyLabel = [self labelWithText:text font:[UIFont systemFontOfSize:fontSize] color:[UIColor darkTextColor] alignment:NSTextAlignmentLeft];
         bodyLabel.frame = CGRectMake(10.0, contentY, bodyWidth, ceil(bodyBounds.size.height) + 2.0);
         [bubble addSubview:bodyLabel];
         contentY = CGRectGetMaxY(bodyLabel.frame) + 2.0;
@@ -1681,10 +1982,10 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         UIButton *audioButton = [UIButton buttonWithType:UIButtonTypeSystem];
         [audioButton setTitle:@"Ouvir áudio" forState:UIControlStateNormal];
         audioButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-        audioButton.titleLabel.font = [UIFont systemFontOfSize:14.0];
+        audioButton.titleLabel.font = [UIFont systemFontOfSize:14.0 * [self textScale]];
         audioButton.accessibilityIdentifier = [message objectForKey:@"media_id"];
         [audioButton addTarget:self action:@selector(playAudioMessageTapped:) forControlEvents:UIControlEventTouchUpInside];
-        audioButton.frame = CGRectMake(8.0, contentY, bodyWidth, 30.0);
+        audioButton.frame = CGRectMake(8.0, contentY, bodyWidth, 30.0 * density);
         [bubble addSubview:audioButton];
         contentY = CGRectGetMaxY(audioButton.frame) + 2.0;
     }
@@ -1692,7 +1993,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         NSString *mediaID = [message objectForKey:@"media_id"];
         NSString *cachePath = [self imageCachePathForMediaID:mediaID];
         UIImage *image = cachePath ? [UIImage imageWithContentsOfFile:cachePath] : nil;
-        UIImageView *imageView = [[UIImageView alloc] initWithFrame:CGRectMake(10.0, contentY, bodyWidth, 150.0)];
+        UIImageView *imageView = [[UIImageView alloc] initWithFrame:CGRectMake(10.0, contentY, bodyWidth, 150.0 * density)];
         imageView.backgroundColor = [UIColor colorWithWhite:0.91 alpha:1.0];
         imageView.contentMode = UIViewContentModeScaleAspectFit;
         imageView.clipsToBounds = YES;
@@ -1706,10 +2007,10 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
             [downloadButton setTitle:[self.downloadingImageIDs containsObject:mediaID] ? @"Baixando…" : @"Baixar imagem" forState:UIControlStateNormal];
             downloadButton.enabled = ![self.downloadingImageIDs containsObject:mediaID];
             downloadButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-            downloadButton.titleLabel.font = [UIFont boldSystemFontOfSize:14.0];
+            downloadButton.titleLabel.font = [UIFont boldSystemFontOfSize:14.0 * [self textScale]];
             downloadButton.accessibilityIdentifier = mediaID;
             [downloadButton addTarget:self action:@selector(downloadImageTapped:) forControlEvents:UIControlEventTouchUpInside];
-            downloadButton.frame = CGRectMake(8.0, contentY, bodyWidth, 28.0);
+            downloadButton.frame = CGRectMake(8.0, contentY, bodyWidth, 28.0 * density);
             [bubble addSubview:downloadButton];
             contentY = CGRectGetMaxY(downloadButton.frame) + 2.0;
         }
@@ -1726,10 +2027,16 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         else if ([status isEqualToString:@"sent"]) meta = [meta stringByAppendingString:@"  ✓"];
         else meta = [meta stringByAppendingString:@"  …"];
     }
-    UILabel *metaLabel = [self labelWithText:meta font:[UIFont systemFontOfSize:10.0] color:[UIColor grayColor] alignment:NSTextAlignmentRight];
-    metaLabel.frame = CGRectMake(8.0, height - 19.0, bodyWidth, 13.0);
+    UILabel *metaLabel = [self labelWithText:meta font:[UIFont systemFontOfSize:10.0 * [self textScale]] color:[UIColor grayColor] alignment:NSTextAlignmentRight];
+    metaLabel.frame = CGRectMake(8.0, height - 19.0 * density, bodyWidth, 13.0 * density);
     [bubble addSubview:metaLabel];
     return cell;
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (![self.screen isEqualToString:IPWScreenChats] || indexPath.row >= (NSInteger)self.chats.count) return;
+    NSString *chatID = [[self.chats objectAtIndex:(NSUInteger)indexPath.row] objectForKey:@"id"];
+    [self loadAvatarForChatID:chatID];
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {

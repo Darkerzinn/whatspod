@@ -180,3 +180,26 @@ test('pressão longa grava áudio, exibe estado e envia a nota de voz ao soltar'
   assert.match(methodBody('- (void)cancelAudioRecordingTapped {'), /cancelAudioRecordingAndDeleteFile/);
   assert.match(plistSource, /NSMicrophoneUsageDescription/);
 });
+
+test('listas separadas, avatares e controles de densidade/armazenamento são nativos', function () {
+  const chats = methodBody('- (void)showChatsScreen {');
+  assert.match(chats, /UISegmentedControl/);
+  assert.match(chats, /Todas.*Pessoas.*Grupos/);
+  assert.match(methodBody('- (void)loadChatsWithSearch:(NSString *)search {'), /type=%@/);
+  assert.match(methodBody('- (void)chatFilterChanged:(UISegmentedControl *)sender {'), /loadChatsWithSearch/);
+  assert.match(methodBody('- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {'), /loadAvatarForChatID/);
+  assert.match(methodBody('- (void)loadAvatarForChatID:(NSString *)chatID {'), /\/api\/chats\/%@\/avatar/);
+  assert.match(methodBody('- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {'), /placeholderAvatarForChat/);
+
+  const settings = methodBody('- (void)showSettingsScreen {');
+  for (const text of ['Tamanho do texto', 'Espaçamento e tamanho das barras', 'Ligações: indisponíveis', 'Status/Stories:', 'Armazenamento', 'Apagar mídia baixada']) {
+    assert.ok(settings.includes(`@"${text}`), `Configuração ausente: ${text}`);
+  }
+  assert.match(methodBody('- (void)textScaleChanged:(UISegmentedControl *)sender {'), /IPWTextScaleDefaultsKey/);
+  assert.match(methodBody('- (void)densityScaleChanged:(UISegmentedControl *)sender {'), /IPWDensityScaleDefaultsKey/);
+  assert.match(methodBody('- (void)refreshStorageSummary {'), /\/api\/storage/);
+  assert.match(methodBody('- (void)clearDownloadedMediaTapped {'), /\/api\/storage\/clear/);
+  assert.match(methodBody('- (CGFloat)messageHeightForDictionary:(NSDictionary *)message width:(CGFloat)width {'), /textScale/);
+  assert.match(methodBody('- (void)viewDidLayoutSubviews {'), /densityScale/);
+  assert.match(source, /imageCachePathForMediaID/);
+});
