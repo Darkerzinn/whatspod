@@ -1,13 +1,13 @@
 # WhatsPod
 
-MVP cliente-servidor para experimentar mensagens reais do WhatsApp em um Safari legado. O frontend usa JavaScript ES5, CSS simples e `XMLHttpRequest`; o backend Node.js conecta por Baileys, guarda conversas em SQLite e entrega eventos por WebSocket com fallback de consulta periódica.
+MVP cliente-servidor para mensagens do WhatsApp. O backend Node.js conecta por Baileys, guarda conversas em SQLite e entrega eventos por WebSocket para a interface web. O app para iPod touch usa telas UIKit nativas e consulta o backend por HTTPS.
 
 > **Atenção:** Baileys é uma integração não oficial, não afiliada nem endossada pela Meta/WhatsApp. O uso pode causar desconexões ou bloqueio da conta e envolve tratamento local de mensagens privadas. Use apenas em conta própria, sem spam ou automação em massa. Consulte [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Requisitos
 
 - Node.js 20 ou superior no computador que executará o backend.
-- O iPod touch 5 precisa estar na mesma rede local do servidor para acessar a interface.
+- O iPod touch 5 precisa conseguir acessar o servidor pela rede local.
 - Para uso em outro dispositivo, configure HTTPS e uma senha antes de expor a rede; veja [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
 ## Instalar e iniciar
@@ -21,23 +21,23 @@ O servidor escuta em `127.0.0.1:8080` por padrão. Na primeira execução, se `A
 
 ## Acesso pelo iPod
 
-O modo LAN exige `HOST=0.0.0.0`, senha explícita em `APP_PASSWORD` e HTTPS. Acesse `https://IP-DO-COMPUTADOR:8080` pelo iPod. Leia o passo a passo de [instalação](docs/INSTALLATION.md), inclusive a confiança de certificado no iOS 9.
+O modo LAN exige `HOST=0.0.0.0`, senha explícita em `APP_PASSWORD` e HTTPS. No WhatsPod, informe o endereço HTTPS e a senha do painel. Após autenticar, inicie o pareamento e escaneie o QR com **WhatsApp → Dispositivos conectados** no telefone principal. Leia o passo a passo de [instalação](docs/INSTALLATION.md), inclusive a confiança de certificado no iOS 9.
 
 ## O que esta versão faz
 
 - Autenticação por senha, cookie HttpOnly/SameSite, API protegida e QR privado.
 - Pareamento Baileys com atualização de estado e reconexão controlada.
 - Lista de conversas e histórico local paginado; envio/recebimento de texto.
-- Upload de imagem, vídeo, áudio ou documento para envio pelo servidor.
+- Upload de imagem, vídeo, áudio ou documento está disponível na interface web; a tela UIKit nativa ainda não oferece envio de mídia.
 - Banco SQLite local; credenciais Baileys cifradas com AES-256-GCM e fora da API.
-- Interface simples adaptável à tela de 4 polegadas.
-- WebSocket nativo para eventos e consulta periódica como fallback do navegador.
+- Interface UIKit nativa para login, QR, conversas e mensagens no iPod touch 5.
+- A interface web usa WebSocket com fallback de consulta; o cliente UIKit usa a API HTTPS e consulta periódica de eventos.
 
 As funções não prontas e as limitações do iOS 9 estão listadas em [docs/FEATURES.md](docs/FEATURES.md) e [docs/IPOD_COMPATIBILITY.md](docs/IPOD_COMPATIBILITY.md). A decisão sobre IPA e pacote Theos está em [docs/BUILD_OPTIONS.md](docs/BUILD_OPTIONS.md).
 
-O wrapper nativo Objective-C/UIKit com `WKWebView` foi empacotado como `.deb` rootful para Cydia, validado como Mach-O armv7 com mínimo iOS 9.0 e destino `/Applications/iPodWhatsApp.app`. Veja [instruções e limites de build](native/README.md); a instalação e o pareamento ainda precisam ser testados no iPod físico.
+O WhatsPod 0.2.4 está publicado como `.deb` rootful para Cydia, compilado para armv7 e iOS 9.0. A interface do pacote é UIKit nativa (sem WebView), com configuração do servidor, pareamento por QR, conversas e mensagens de texto; inclui imagens de lançamento para a tela de 4″ em retrato e paisagem. A instalação e os fluxos reais ainda precisam ser testados em um iPod físico. Veja [instruções e limites de build](native/README.md) e [a fonte Cydia](docs/CYDIA.md).
 
-O repositório Cydia e as instruções para sua publicação estão em [docs/CYDIA.md](docs/CYDIA.md). Instalar o pacote não instala nem inicia o backend: ele deve ser configurado separadamente em outro computador.
+O repositório Cydia e as instruções para sua publicação estão em [docs/CYDIA.md](docs/CYDIA.md). Instalar o pacote não instala nem inicia o backend: ele precisa ser configurado separadamente em outro computador.
 
 ## Testes
 

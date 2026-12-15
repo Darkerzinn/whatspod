@@ -1,8 +1,8 @@
 Package: com.sixxdesign.ipodwhatsapp
 Name: WhatsPod
-Version: 0.2.3
+Version: 0.2.4
 Architecture: iphoneos-arm
-Description: Cliente para iPod touch que acessa o backend do projeto por HTTPS. Requer backend configurado separadamente.
+Description: Cliente nativo para iPod touch que acessa o backend do projeto por HTTPS.
 Maintainer: Carlos Eduardo
 Author: Carlos Eduardo
 Section: Applications

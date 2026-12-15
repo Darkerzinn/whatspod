@@ -1,39 +1,45 @@
 # Aplicativo nativo WhatsPod
 
-Este diretório contém um app Objective-C/UIKit com `WKWebView`, empacotado como `.deb` rootful para Cydia. O app é uma camada de acesso: o backend Node.js continua rodando em outro computador e a interface web do projeto é carregada a partir dele.
+Este diretório contém um app Objective-C/UIKit para iPod touch. O app conversa diretamente com o backend por HTTPS usando `NSURLSession`; não carrega uma página web dentro de `WKWebView`.
+
+A interface nativa inclui endereço e senha do servidor, estado de conexão, QR para parear o WhatsApp, lista/pesquisa de conversas e envio/recebimento de mensagens de texto. O backend Node.js continua rodando em outro computador. A interface UIKit ainda não oferece envio de mídia ou chamadas.
 
 ## Compatibilidade-alvo
 
 - iPod touch 5 (iPod5,1), armv7.
-- iOS 9.0 ou superior; o binário foi compilado com deployment mínimo iOS 9.0.
+- iOS 9.0 ou superior; deployment mínimo do binário: iOS 9.0.
 - Theos para Linux e toolchain LLVM para iOS.
+- Tela: 320 × 568 pontos em retrato e 568 × 320 pontos em paisagem.
 
-## Build
+## Build local
 
-Instale o Theos como usuário normal seguindo o guia oficial: <https://theos.dev/docs/installation-linux>. O Makefile usa o SDK `iPhoneOS16.5.sdk` do repositório oficial <https://github.com/theos/sdks/tree/master/iPhoneOS16.5.sdk>; ele contém stubs armv7 que funcionaram com o linker instalado, enquanto o target continua em iOS 9.0.
-
-Depois, na pasta `native/`:
+Com o Theos e o SDK `iPhoneOS16.5.sdk` instalados:
 
 ```sh
 export THEOS="$HOME/theos"
+export PATH="$THEOS/toolchain/linux/iphone/bin:$PATH"
+cd native
 make package FINALPACKAGE=1
 ```
 
-O Makefile seleciona gzip para os arquivos internos do `.deb`, mantendo compatibilidade com versões antigas do dpkg/Cydia.
+O pacote é gerado em `native/packages/`. O hook do Theos executa `scripts/validate_fullscreen.py` durante o stage e sobre o `.deb` final. O build falha se faltar o registro `UILaunchImages`, se uma orientação estiver ausente, ou se os PNGs não tiverem 640 × 1136 px (retrato) e 1136 × 640 px (paisagem).
 
-O pacote `.deb` é criado em `packages/`. Este artefato é para aparelho com jailbreak/Cydia, não é uma IPA assinada para App Store. Não instale em um aparelho sem revisar o pacote e validar o backup do dispositivo.
+## Correção de compatibilidade de tela
 
-O pacote gerado foi inspecionado com `dpkg-deb`: arquitetura Debian `iphoneos-arm`, app em `/Applications/iPodWhatsApp.app`, executável Mach-O `armv7`, e `LC_VERSION_MIN_IPHONEOS`/`MinimumOSVersion` em 9.0. Isso confirma o formato do artefato, não a execução no aparelho.
+A inspeção do `.deb` público 0.2.3 confirmou que aquele artefato não tinha `UILaunchImages` nem os dois PNGs de 4″ no bundle, apesar de esses recursos existirem em versões locais anteriores. Sem esse registro e os arquivos no app instalado, o iOS pode iniciar o aplicativo no enquadramento legado de 3,5″ e deixar faixas.
+
+A versão **0.2.4** restaura os recursos, registra as duas orientações e impede o empacotamento de um bundle incompleto. Ela está publicada no repositório Cydia.
 
 ## Primeiro uso
 
-1. Inicie o backend em um computador conforme `docs/INSTALLATION.md`.
-2. Configure o backend para acesso pela rede e HTTPS.
-3. Abra o app no iPod e informe a URL base, por exemplo `https://192.168.1.20:8080`.
-4. Faça login e pareie o WhatsApp pela interface web.
+1. Inicie e configure o backend conforme `docs/INSTALLATION.md`.
+2. Garanta que o iPod consegue acessar o servidor pela rede e que o certificado HTTPS é confiável pelo iOS 9.
+3. Abra o WhatsPod, informe a URL HTTPS e a senha do painel.
+4. Toque em **Iniciar vinculação**. No telefone principal, abra **WhatsApp → Dispositivos conectados → Conectar dispositivo** e escaneie o QR mostrado no iPod.
+5. Depois do pareamento, escolha uma conversa para enviar ou receber mensagens de texto.
 
-O app rejeita URLs HTTP e URLs que embutem usuário/senha. O certificado TLS precisa ser confiável pelo iOS 9; o conjunto de autoridades certificadoras antigo do aparelho pode rejeitar cadeias modernas.
+O QR dá acesso à sessão da conta: não compartilhe a imagem. A senha do painel é usada apenas para autenticar e não é salva pelo app.
 
 ## Limites da validação
 
-Compilar e inspecionar o `.deb` no Linux não confirma instalação, abertura da WKWebView, confiança do certificado, sessão Baileys ou mensagens reais no iPod. Esses testes ainda precisam ser feitos no aparelho físico. O wrapper não implementa chamadas, gravação de áudio ou funções adicionais além das que o backend/frontend já oferecem.
+O `.deb` 0.2.4 foi compilado como armv7, com mínimo iOS 9.0, e inspecionado para confirmar plist, recursos e dependências. A validação automática de tela não substitui a instalação e o teste em um iPod físico. O teste funcional de login, QR e mensagens exige o backend iniciado e uma conta WhatsApp própria pareada. A interface UIKit não implementa download de mídia recebida, envio de arquivos ou chamadas.

@@ -1,5 +1,4 @@
 #import <UIKit/UIKit.h>
-#import <WebKit/WebKit.h>
 
-@interface IPWRootViewController : UIViewController <UITextFieldDelegate, WKNavigationDelegate, WKUIDelegate>
+@interface IPWRootViewController : UIViewController <UITextFieldDelegate, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
 @end

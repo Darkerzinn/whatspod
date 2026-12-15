@@ -8,7 +8,8 @@ Pesquisa de documentação técnica e tabelas de compatibilidade confirmou: o Sa
 
 - Frontend sem bundler ou módulos: scripts clássicos em ES5, sem `let`, `const`, arrow functions, `async/await`, optional chaining ou nullish coalescing.
 - Transporte HTTP usa `XMLHttpRequest`; eventos usam WebSocket nativo e polling XHR como alternativa.
-- CSS tradicional com layout flexível e fallback simples; interface compacta para viewport de 320 × 568 pontos (tela 640 × 1136 pixels em retrato).
+- CSS tradicional com layout flexível e fallback simples; interface compacta para viewport de 320 × 568 pontos (640 × 1136 pixels em retrato; 1136 × 640 pixels em paisagem, a 2×).
+- O wrapper nativo declara launch images de 4 polegadas para retrato e paisagem; isso evita o enquadramento legado de 3,5 polegadas quando o iOS escolhe o modo de compatibilidade.
 - Áudio recebido poderá ser tocado apenas por ação explícita; gravação e chamada não são oferecidas.
 - Anexos são enviados ao backend depois de selecionados manualmente. O backend valida o MIME/extensão e o tamanho.
 - A instalação pode ser feita como atalho da página no Safari, mas não promete notificações, funcionamento offline ou tela cheia confiável em iOS 9.

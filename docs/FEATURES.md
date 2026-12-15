@@ -1,24 +1,28 @@
-# Funcionalidades e limitações — v0.1.0
+# Funcionalidades e limitações
 
-## Implementadas no código
+## Implementadas no backend
 
-- Login local e sessão de navegador.
-- Início/estado/QR/logout de sessão Baileys; QR convertido em imagem somente para operador autenticado.
-- Reconexão com atraso progressivo e persistência cifrada de credenciais e chaves.
-- Conversas persistidas em SQLite; eventos de mensagens recebidas, mensagens enviadas, histórico paginado e recibos básicos.
+- Login local e sessão autenticada por cookie.
+- Início, estado, QR e logout da sessão Baileys; o QR fica disponível apenas para operador autenticado.
+- Reconexão controlada e persistência cifrada de credenciais e chaves.
+- Conversas persistidas em SQLite; mensagens recebidas/enviadas, histórico paginado e recibos básicos.
 - Envio e recebimento de texto; pesquisa simples em conversas.
-- Envio de mídia por upload local (imagem, vídeo, áudio e documento) através do backend, com validação e limite.
-- WebSocket autenticado e consulta periódica de eventos como fallback.
-- Endpoints de chamada explicitamente respondem como não implementados neste MVP.
+- Upload local de mídia para envio a partir da interface web, com validação de tipo e limite de tamanho.
+- WebSocket autenticado para a interface web e endpoint de eventos consultável para clientes nativos.
 
-## Ainda não implementadas
+## Implementadas no cliente UIKit para iPod
 
-- Sincronização completa/garantida do histórico antigo, busca dentro do histórico, respostas/encaminhamentos/exclusões e gestão real de contatos.
-- Download e armazenamento de mídia recebida, galeria, miniaturas ou player dedicado.
-- Gravação de áudio no iPod; iOS 9 não oferece MediaRecorder.
-- Notificações push/web; iOS 9 não oferece a API moderna.
-- Chamadas de voz/vídeo; há pacote experimental de VoIP para Baileys, mas não está integrado aqui e o Safari iOS 9 não possui WebRTC.
-- Empacotamento nativo/Theos/Cydia e splash screen.
-- Testes de conta real, teste físico no iPod, avaliação de memória e validação de TLS no dispositivo.
+- Configuração do endereço HTTPS e login com a senha do painel.
+- Exibição do QR de pareamento; a leitura é feita no WhatsApp do telefone principal em **Dispositivos conectados**.
+- Estado de conexão, lista/pesquisa de conversas, leitura de mensagens, envio de texto e atualização periódica de eventos.
+- Splash screens e configuração `UILaunchImages` para iPod touch 5 em 640 × 1136 px (retrato) e 1136 × 640 px (paisagem), com validação executada no build e no `.deb` final.
+
+## Ainda não implementadas no cliente UIKit
+
+- Envio de mídia, download/visualização de mídia recebida, miniaturas ou player dedicado.
+- Busca dentro do histórico, respostas, encaminhamentos, exclusões e gestão real de contatos.
+- Gravação de áudio, notificações push e chamadas de voz/vídeo no iOS 9.
+
+O cliente UIKit substitui a WebView no aplicativo nativo; o frontend web continua disponível para uso em navegadores compatíveis. A versão nativa 0.2.4 está publicada no feed Cydia. O teste de QR e mensagens reais exige servidor iniciado e pareamento com uma conta própria.
 
 Nenhuma mensagem de conversa fictícia é adicionada pela aplicação. A lista fica vazia até conectar uma conta e receber/sincronizar mensagens.
