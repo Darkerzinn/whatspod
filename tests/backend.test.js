@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { createHttpAuth } from '../backend/src/security/http-auth.js';
 import { createBaileysAuthState } from '../backend/src/security/baileys-auth.js';
@@ -89,6 +90,46 @@ test('autenticação da API, mutações e respostas explícitas para endpoints n
   assert.equal(voiceUpload.status, 200);
   assert.equal((await voiceUpload.json()).id, 'voice-out-1');
   assert.deepEqual(mediaOptions, { voiceNote: true });
+
+  const mediaCalls = [];
+  session.sendMedia = async function (chatId, file, caption, options) {
+    mediaCalls.push({ chatId, mimetype: file.mimetype, originalname: file.originalname, caption, options });
+    return { key: { id: 'attachment-' + mediaCalls.length } };
+  };
+  const attachmentCases = [
+    { name: 'foto.jpg', type: 'image/jpeg', caption: 'Legenda da foto' },
+    { name: 'clip.mp4', type: 'video/mp4', caption: 'Legenda do vídeo' },
+    { name: 'musica.mp3', type: 'audio/mpeg', caption: '' },
+    { name: 'arquivo.pdf', type: 'application/pdf', caption: 'Documento' },
+    { name: 'notas.txt', type: 'text/plain', caption: '' },
+    { name: 'compactado.zip', type: 'application/zip', caption: '' }
+  ];
+  const attachmentResults = [];
+  for (const item of attachmentCases) {
+    const form = new FormData();
+    form.append('chatId', '123@s.whatsapp.net');
+    form.append('caption', item.caption);
+    form.append('file', new Blob([Buffer.from('mock-media')], { type: item.type }), item.name);
+    const uploaded = await fetch(base + '/api/media/upload', {
+      method: 'POST', headers: { Cookie: cookie, 'X-Requested-With': 'XMLHttpRequest', Origin: origin }, body: form
+    });
+    assert.equal(uploaded.status, 200, item.name + ' deve ser aceito pelo endpoint local');
+    attachmentResults.push(await uploaded.json());
+  }
+  assert.equal(attachmentResults[0].id, 'attachment-1');
+  assert.equal(attachmentResults[0].mediaId, createHash('sha256').update('123@s.whatsapp.net|attachment-1').digest('hex'));
+  assert.match(attachmentResults[0].mediaId, /^[a-f0-9]{64}$/);
+  assert.equal(attachmentResults[1].mediaId, null, 'vídeo não usa o cache de imagem/áudio recebido');
+  assert.deepEqual(mediaCalls.map(function (call) { return call.mimetype; }), attachmentCases.map(function (item) { return item.type; }));
+  assert.deepEqual(mediaCalls.map(function (call) { return call.caption; }), attachmentCases.map(function (item) { return item.caption; }));
+
+  const unsupportedForm = new FormData();
+  unsupportedForm.append('chatId', '123@s.whatsapp.net');
+  unsupportedForm.append('file', new Blob([Buffer.from('mock-mov')], { type: 'video/quicktime' }), 'video.mov');
+  const unsupportedUpload = await fetch(base + '/api/media/upload', {
+    method: 'POST', headers: { Cookie: cookie, 'X-Requested-With': 'XMLHttpRequest', Origin: origin }, body: unsupportedForm
+  });
+  assert.equal(unsupportedUpload.status, 400);
 
   session.sendText = async function () { const error = new Error('O WhatsApp não confirmou o envio dentro de 60 segundos. A mensagem pode ter sido enviada; confira a conversa antes de tentar novamente.'); error.code = 'SEND_TIMEOUT'; throw error; };
   const timedOutSend = await fetch(base + '/api/messages/send', {

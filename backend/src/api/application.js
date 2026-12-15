@@ -375,10 +375,14 @@ export function createApplication(options) {
       const safeOriginalName = path.basename(req.file.originalname).slice(0, 160);
       const voiceNote = String(req.body.voiceNote || '').toLowerCase() === 'true';
       const result = await session.sendMedia(chatId, Object.assign({}, req.file, { originalname: safeOriginalName }), String(req.body.caption || '').slice(0, 1000), { voiceNote });
+      const messageId = result && result.key ? String(result.key.id) : null;
+      const mediaId = messageId && /^(image|audio)\//i.test(req.file.mimetype)
+        ? crypto.createHash('sha256').update(chatId + '|' + messageId).digest('hex')
+        : null;
       if (result && result.key) {
-        events.publish('media-sent', { chatId, id: result.key.id });
+        events.publish('media-sent', { chatId, id: messageId, mediaId });
       }
-      return res.json({ ok: true, id: result && result.key ? result.key.id : null });
+      return res.json({ ok: true, id: messageId, mediaId });
     } catch (error) {
       const status = /não está conectado/i.test(error.message) ? 409 : 400;
       return res.status(status).json({ error: error.message || 'Falha ao enviar arquivo.' });

@@ -20,7 +20,7 @@ function messageText(message) {
   if (message.imageMessage) return message.imageMessage.caption || '[Imagem]';
   if (message.videoMessage) return message.videoMessage.caption || '[Vídeo]';
   if (message.audioMessage) return '[Áudio]';
-  if (message.documentMessage) return message.documentMessage.fileName || '[Documento]';
+  if (message.documentMessage) return message.documentMessage.caption || message.documentMessage.fileName || '[Documento]';
   if (message.stickerMessage) return '[Figurinha]';
   if (message.contactMessage) return '[Contato]';
   if (message.locationMessage) return '[Localização]';
@@ -357,7 +357,7 @@ export class WhatsAppConnection extends EventEmitter {
     if (file.mimetype.indexOf('image/') === 0) content = { image: { stream, mimetype: file.mimetype }, caption: caption || '' };
     else if (file.mimetype.indexOf('video/') === 0) content = { video: { stream, mimetype: file.mimetype }, caption: caption || '' };
     else if (file.mimetype.indexOf('audio/') === 0) content = { audio: { stream, mimetype: file.mimetype, ptt: Boolean(options && options.voiceNote) } };
-    else content = { document: { stream, mimetype: file.mimetype, fileName: file.originalname } };
+    else content = { document: { stream, mimetype: file.mimetype, fileName: file.originalname }, caption: caption || '' };
     const response = await this.socket.sendMessage(chatId, content);
     if (response && response.key) {
       this.handleMessage({

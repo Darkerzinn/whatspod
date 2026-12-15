@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Instale o WhatsPod 0.3.0 no iPod touch pelo Cydia.">
+  <meta name="description" content="Instale o WhatsPod 0.4.0 no iPod touch pelo Cydia.">
   <title>WhatsPod — fonte Cydia</title>
   <link rel="icon" href="cydia/CydiaIcon.png">
   <style>
@@ -18,7 +18,7 @@
     .card { border: 1px solid #514575; border-radius: 14px; background: #1d1930; padding: 22px; margin-bottom: 20px; }
     .url { display: block; padding: 12px; border-radius: 8px; background: #0e0c18; color: #d8bcff; font-family: monospace; overflow-wrap: break-word; word-break: break-all; }
     a { color: #c7a5ff; }
-    .button { display: inline-block; padding: 10px 16px; border-radius: 8px; background: #7952c8; color: #fff; text-decoration: none; font-weight: bold; }
+    .button { display: inline-block; padding: 10px 16px; border-radius: 8px; background: #7952c8; color: #fff; text-decoration: none; font-weight: bold; margin: 4px 6px 4px 0; }
     .small { font-size: .92em; }
     li { margin: 5px 0; }
   </style>
@@ -28,23 +28,24 @@
   <header>
     <img src="cydia/CydiaIcon.png" alt="Ícone do WhatsPod">
     <h1>WhatsPod</h1>
-    <p>WhatsApp para experimentar no iPod touch com jailbreak.</p>
+    <p>Cliente UIKit para experimentar o WhatsApp no iPod touch com jailbreak.</p>
   </header>
   <section class="card">
-    <h2>Instalar pelo Cydia</h2>
-    <p>Abra <strong>Cydia → Fontes → Editar → Adicionar</strong> e informe este endereço:</p>
+    <h2>WhatsPod 0.4.0</h2>
+    <p>Anexe fotos, vídeos, áudio ou documentos. Recorte e confira a prévia, escreva uma legenda e confirme o envio pelo app nativo.</p>
+    <p>Para instalar pelo Cydia, adicione esta fonte:</p>
     <code class="url">https://darkerzinn.github.io/whatspod/cydia/</code>
     <p>Atualize as fontes, procure por <strong>WhatsPod</strong> e toque em <strong>Instalar</strong>.</p>
     <a class="button" href="https://github.com/Darkerzinn/whatspod">Ver o projeto no GitHub</a>
-    <a class="button" href="cydia/debs/com.sixxdesign.ipodwhatsapp_0.3.0_iphoneos-arm.deb">Baixar WhatsPod 0.3.0 (.deb)</a>
+    <a class="button" href="cydia/debs/com.sixxdesign.ipodwhatsapp_0.4.0_iphoneos-arm.deb">Baixar WhatsPod 0.4.0 (.deb)</a>
   </section>
   <section class="card small">
     <h2>Antes de começar</h2>
     <ul>
-      <li>Versão 0.3.0: filtros Pessoas/Grupos, avatares com fallback, preferências de tela e limpeza confirmada do cache; inclui download de imagens e notas de voz.</li>
-      <li>O backend Node.js permanece no computador do usuário; FFmpeg é necessário para converter WebP em JPEG e Ogg/Opus em M4A.</li>
-      <li>A instalação e o pareamento ainda precisam ser testados no iPod físico. O certificado HTTPS precisa ser confiável no aparelho.</li>
-      <li>Integração não oficial com WhatsApp; pode ocorrer desconexão ou bloqueio da conta.</li>
+      <li>Compatível com armv7 e iOS 9.0 ou posterior, em aparelho com jailbreak rootful.</li>
+      <li>O pacote instala somente o cliente. O backend Node.js continua no computador do usuário e deve estar acessível por HTTPS.</li>
+      <li>Para mostrar imediatamente a foto recém-enviada no balão, a API precisa retornar `mediaId` na rota `/api/media/upload`; com servidores antigos, o envio ainda pode funcionar, mas a foto pode exigir download manual.</li>
+      <li>A instalação e o envio com conta real devem ser verificados em um iPod físico. A integração com WhatsApp é não oficial e pode causar desconexões ou bloqueio da conta.</li>
       <li>A fonte não possui assinatura OpenPGP; o Cydia pode exibir um aviso.</li>
     </ul>
     <p><a href="https://github.com/Darkerzinn/whatspod/blob/main/docs/CYDIA.md">Ver instruções completas</a></p>

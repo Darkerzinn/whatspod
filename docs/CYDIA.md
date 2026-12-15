@@ -1,17 +1,23 @@
 # WhatsPod no Cydia
 
-O WhatsPod 0.3.0 é um app rootful para dispositivos `armv7` com iOS 9.0 ou posterior e jailbreak. A interface UIKit filtra conversas entre Pessoas e Grupos, mostra avatares com fallback e oferece preferências de texto/densidade e gerenciamento confirmado do cache de mídia. Texto, áudio, imagens recebidas e notas de voz continuam disponíveis. Chamadas reais e Status/Stories não são oferecidos.
+O WhatsPod **0.4.0** é um app rootful para iPod touch 5 e outros dispositivos armv7 com iOS 9.0 ou posterior. O cliente UIKit inclui envio de fotos, vídeos, áudios e documentos, além de prévia/recorte/legenda e câmera frontal.
 
 ## Fonte e download
 
 - **Fonte Cydia:** <https://darkerzinn.github.io/whatspod/cydia/>
-- **Download direto do `.deb` 0.3.0:** <https://darkerzinn.github.io/whatspod/cydia/debs/com.sixxdesign.ipodwhatsapp_0.3.0_iphoneos-arm.deb>
-- **Código-fonte do backend/API e do app:** <https://github.com/Darkerzinn/whatspod>
+- **Download direto do `.deb` 0.4.0:** <https://darkerzinn.github.io/whatspod/cydia/debs/com.sixxdesign.ipodwhatsapp_0.4.0_iphoneos-arm.deb>
+- **Código-fonte do app e da API:** <https://github.com/Darkerzinn/whatspod>
 
-No iPod, abra **Cydia → Fontes → Editar → Adicionar**, informe a URL da fonte acima incluindo a barra final e aguarde a atualização. Procure por **WhatsPod** e toque em **Instalar**. O pacote é `com.sixxdesign.ipodwhatsapp`, versão `0.3.0`, arquitetura `iphoneos-arm`, dependência mínima iOS 9.0. As versões 0.2.0 a 0.2.6 continuam preservadas no feed.
+No iPod, abra **Cydia → Fontes → Editar → Adicionar**, informe a URL da fonte com a barra final, atualize as fontes e instale **WhatsPod**. O pacote é `com.sixxdesign.ipodwhatsapp`, versão `0.4.0`, arquitetura `iphoneos-arm`, dependência mínima firmware/iOS 9.0. As versões anteriores de `0.2.0` a `0.3.0` permanecem no feed.
 
-O `.deb` inclui somente o cliente; não instala nem inicia o backend. Mantenha a API em execução separadamente e informe ao app uma URL HTTPS acessível pelo iPod. O código usa uma integração não oficial com WhatsApp e pode ocasionar desconexão ou bloqueio da conta. A fonte não tem assinatura OpenPGP e o Cydia pode exibir um aviso; o certificado e a cadeia HTTPS também precisam ser aceitos pelo iOS 9.
+## Servidor e mídia
+
+O `.deb` contém somente o cliente; não instala nem inicia o backend. Mantenha a API no computador existente e use a conexão HTTPS configurada para esse servidor. A publicação do app não hospeda nem migra o backend.
+
+Para que uma foto enviada entre automaticamente no balão da conversa, o endpoint `POST /api/media/upload` precisa retornar `mediaId` junto de `id`. A implementação dessa resposta está no código-fonte do projeto. Um backend antigo ainda pode enviar o arquivo, mas a foto pode exigir o toque em **Baixar imagem**. Os detalhes estão em [instalação](INSTALLATION.md).
+
+A integração com WhatsApp é não oficial e pode ocasionar desconexão ou bloqueio da conta. A fonte Cydia não tem assinatura OpenPGP e o gerenciador pode exibir um aviso; o certificado HTTPS também precisa ser aceito pelo iOS 9.
 
 ## Validação
 
-O pacote 0.3.0 foi compilado para armv7/`iphoneos-arm`, com implantação mínima iOS 9.0, imagens de lançamento para tela de 4″ em retrato e paisagem, `Info.plist` legível em modo 0644 e compressão gzip para compatibilidade com gerenciadores antigos. Os 20 testes automatizados passaram; instalação, abertura, conexão, pareamento e mensagens reais ainda precisam ser validados em um iPod físico.
+O pacote 0.4.0 foi compilado para armv7/`iphoneos-arm`, implantação mínima iOS 9.0, com recursos de lançamento para a tela de 4″ em retrato e paisagem. Os 22 testes automatizados passaram. Instalação, câmera, permissões, certificados e envio com uma conta real ainda precisam ser verificados em um iPod físico.

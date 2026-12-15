@@ -1,21 +1,21 @@
 # Recursos do WhatsPod
 
-## Recursos da versão 0.3.0
+## Recursos da versão 0.4.0
 
-- **Contatos e grupos:** nomes sincronizados pelo Baileys aparecem na lista; os filtros **Todas**, **Pessoas** e **Grupos** separam conversas individuais e grupos já sincronizados.
-- **Fotos de perfil:** o backend consulta a miniatura de perfil do contato/grupo, valida e entrega a imagem por uma rota autenticada. A tela UIKit a guarda em cache e mostra iniciais quando a foto não existe ou falha.
-- **Ajustes de tela:** as configurações oferecem texto menor/padrão/maior e espaçamento compacto/padrão/amplo. As escolhas ficam no iPod e ajustam texto das mensagens, lista, faixa de conexão, campo e barras da conversa.
-- **Armazenamento:** a tela informa o cache local do iPod e o cache baixado do servidor. **Apagar mídia baixada** pede confirmação e remove cópias de imagens/avatares no app e arquivos de mídia derivados no servidor; não apaga conversas, sessão, credenciais nem referências às mídias no banco.
-- O cliente mantém envio/recebimento de texto, reprodução de áudio recebido, download de imagens para os balões, gravação e envio de notas de voz, pareamento QR e autenticação do painel.
+- **Anexos no app nativo:** o clipe oferece foto/vídeo da biblioteca, câmera frontal, áudio/música e documentos PDF/TXT/ZIP. A câmera e as fotos permitem prévia, recorte e legenda antes do envio.
+- **Formatos e limites:** imagens JPEG, PNG, GIF e WebP; vídeo MP4; áudios comuns; PDF, TXT e ZIP. O app tenta converter MOV para MP4 quando possível. O limite é 12 MiB por arquivo.
+- **Fotos enviadas no histórico:** a resposta de `POST /api/media/upload` inclui `mediaId`, chave hexadecimal SHA-256 derivada do chat e do ID da mensagem. O app guarda a imagem enviada no cache local com essa chave e a associa ao balão da conversa.
+- **Backend anterior:** um servidor que responde somente `{ ok, id }` ainda pode aceitar e enviar o anexo. Sem `mediaId`, a foto enviada não fica em cache automaticamente e aparece com a ação **Baixar imagem**. Para exibição imediata, aplique a atualização da rota `/api/media/upload` descrita no código-fonte do repositório.
+- **Conversas e mídia:** filtros **Todas**, **Pessoas** e **Grupos**, nomes sincronizados, avatares com iniciais como fallback, texto, áudio recebido, imagens e notas de voz permanecem disponíveis.
+- **Ajustes e armazenamento:** tamanho do texto, densidade da lista e limpeza confirmada de cache continuam no app; a limpeza remove somente cópias conhecidas, não conversas, sessão ou banco de mensagens.
 
 ## Limites importantes
 
-- **Chamadas de voz/vídeo:** ainda não são funcionais. A rota existente do backend devolve `501`; esta combinação de Baileys não implementa o fluxo de chamada de ponta a ponta e o iOS 9 não oferece WebRTC para construir o transporte de áudio no app. Não há botão que finja iniciar uma chamada.
-- **Status/Stories:** não são exibidos. A API disponível nesta integração não fornece à interface uma lista completa com mídia, expiração e estado de visualização; `fetchStatus` de perfil não é a mesma coisa que Stories.
-- A lista de pessoas representa conversas diretas já sincronizadas, não a agenda completa do iPod. O WhatsPod não cria/edita contatos do telefone.
-- Envio de fotos/vídeos da biblioteca, download de vídeos, busca no histórico, respostas, encaminhamentos, exclusões e notificações push continuam fora do cliente UIKit.
-- Cópias de áudio baixadas pelo cliente são reproduzidas em memória; o cache de áudio persistente está no servidor. A limpeza do servidor cobre somente nomes de arquivo reconhecidos como cache de mídia, preservando uploads e outros arquivos.
+- **Chamadas de voz/vídeo:** não estão disponíveis; a rota atual responde `501` e esta combinação de Baileys/iOS 9 não implementa chamada de ponta a ponta.
+- **Status/Stories:** não são exibidos porque a API não fornece o fluxo completo de mídia, expiração e visualizações.
+- A lista de pessoas corresponde às conversas diretas sincronizadas, não à agenda completa do iPod.
+- A instalação e o envio real de anexos precisam ser verificados em um iPod touch 5 físico. O build e os testes automatizados não simulam envio real à conta WhatsApp.
 
-## Versão e validação
+## Versão e distribuição
 
-A versão pública atual é **0.3.0**. O backend permanece no computador do usuário. A compilação armv7/iOS 9 e os testes automatizados foram validados; a operação em iPod touch 5 real ainda requer instalação e validação física.
+A versão pública atual é **0.4.0**. O app é UIKit nativo em tela cheia, para armv7/iOS 9.0 ou posterior. O backend continua no computador do usuário e não é instalado pelo pacote Cydia.

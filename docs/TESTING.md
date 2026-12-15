@@ -1,19 +1,21 @@
 # Testes do WhatsPod
 
-Execute `npm test` na raiz do projeto. Os 20 testes cobrem autenticação e anti-CSRF, filtros de conversas, persistência/migração SQLite, imagens e áudios recebidos, entrega autenticada de avatares, limpeza restrita do cache, fluxos nativos, sintaxe ES5 e gravação/envio de nota de voz.
+Execute `npm test` na raiz do projeto. Os 22 testes automatizados cobrem autenticação e anti-CSRF, upload de fotos/vídeos/áudios/documentos, validação de formatos, limite e resposta `mediaId`, persistência/migração SQLite, mídia recebida e fluxos UIKit, incluindo prévia, legenda, câmera frontal, cache local da foto enviada e proteção dos streams multipart.
 
-## Verificação no iPod touch 5
+## Verificação em iPod touch 5
 
-A compilação 0.3.0 usa armv7, deployment iOS 9.0 e layout de 320 × 568 pontos. Depois de instalar pelo Cydia em um iPod touch 5 com iOS 9.3.5, validar:
+A build 0.4.0 usa armv7, deployment iOS 9.0 e layout de 320 × 568 pontos. Depois de instalar pelo Cydia em um iPod touch 5 com jailbreak, verificar:
 
 1. Login HTTPS, pareamento QR e reconexão; confirmar que o QR não é compartilhado.
-2. Nomes sincronizados, filtro **Todas/Pessoas/Grupos**, avatar circular ou iniciais e busca por conversa.
-3. Abrir chats, enviar/receber texto, tocar áudio, baixar imagem e gravar/cancelar/enviar nota de voz. Não usar mensagens/chamadas reais como teste sem autorização própria.
-4. Alterar texto e densidade, sair/voltar e reiniciar o app; confirmar que as preferências são mantidas e que a conversa continua utilizável em retrato/paisagem e com teclado aberto.
-5. Consultar armazenamento, confirmar os tamanhos no iPod e servidor, limpar o cache pela confirmação e verificar que conversas/sessão permanecem e imagens podem ser baixadas novamente.
-6. Verificar fotos de perfil permitidas e ausência de foto: deve aparecer um avatar com iniciais, sem travar a lista.
-7. Em rede local, confirmar TLS confiável pelo iOS 9, senha forte, endpoints privados e porta não exposta à internet.
+2. Nomes sincronizados, filtros **Todas/Pessoas/Grupos**, avatar ou iniciais e busca por conversa.
+3. Envio e recebimento de texto, reprodução de áudio, download de imagem e gravação de nota de voz.
+4. No menu de anexos, escolher foto, vídeo, áudio/música e documento; testar a câmera frontal, prévia, recorte, legenda, cancelamento e confirmação de envio.
+5. Enviar uma foto com a API compatível e confirmar que ela aparece no balão sem download manual. Para isso, `/api/media/upload` deve responder `{ ok, id, mediaId }`.
+6. Confirmar a validação do limite de 12 MiB e que formatos não aceitos geram uma mensagem de erro clara.
+7. Alterar texto/densidade, sair/voltar e reiniciar o app; verificar retrato, paisagem e teclado aberto.
+8. Consultar armazenamento, limpar o cache pela confirmação e verificar que conversas e sessão continuam.
+9. Validar TLS confiável pelo iOS 9, câmera/fototeca, permissões e acesso somente pela rede/túnel já configurado.
 
 ## Limites da validação atual
 
-A suíte automatizada não pareia uma conta nem envia mensagens/chamadas. A instalação e o funcionamento em hardware ainda não foram verificados. A interface de chamadas e Stories permanece indisponível conforme `FEATURES.md`; validar no iPod a instalação, memória, certificados e permissões de microfone.
+Os testes automatizados não pareiam uma conta nem enviam mensagens reais. A instalação, câmera, desempenho, certificados e envio real ainda precisam ser verificados no hardware. Chamadas e Status/Stories permanecem indisponíveis conforme [recursos](FEATURES.md).

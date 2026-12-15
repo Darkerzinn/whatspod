@@ -1,31 +1,35 @@
 # WhatsPod
 
-MVP cliente-servidor para mensagens do WhatsApp. O backend Node.js conecta por Baileys, guarda conversas em SQLite e entrega eventos por WebSocket para a interface web. O app para iPod touch usa telas UIKit nativas e consulta o backend por HTTPS.
+Cliente leve para usar o WhatsApp pelo backend local do projeto. O servidor Node.js/Baileys fornece a API; no iPod touch 5, o cliente é um app Objective-C/UIKit nativo, sem WebView.
 
-> **Atenção:** Baileys é uma integração não oficial, não afiliada nem endossada pela Meta/WhatsApp. O uso pode causar desconexões ou bloqueio da conta e envolve tratamento local de mensagens privadas. Use apenas em conta própria, sem spam ou automação em massa. Consulte [segurança](docs/SECURITY.md).
+> **Atenção:** Baileys é uma integração não oficial, não afiliada nem endossada pela Meta/WhatsApp. O uso pode desconectar ou bloquear uma conta e processa mensagens privadas no computador escolhido. Use somente sua própria conta. Veja [segurança](docs/SECURITY.md).
 
-## WhatsPod 0.3.0
+## WhatsPod 0.4.0
 
-O app UIKit nativo permite filtrar conversas entre **Todas**, **Pessoas** e **Grupos**, mostra avatares com iniciais como alternativa e mantém preferências de tamanho do texto e densidade da lista. A tela de armazenamento informa o cache de mídia e permite apagar, após confirmação, somente cópias baixadas reconhecidas. Texto, áudio e imagens recebidas continuam disponíveis.
+O cliente nativo adiciona um menu de anexos para escolher fotos e vídeos, capturar com a câmera frontal, recortar e pré-visualizar antes de enviar, escrever legenda, anexar música/áudio e selecionar documentos PDF/TXT/ZIP. MOV é convertido para MP4 quando possível; o limite de upload é 12 MiB por arquivo.
 
-Chamadas de voz/vídeo e Status/Stories não estão disponíveis e não são simulados. A lista de pessoas vem das conversas diretas sincronizadas, não da agenda completa do iPod. Veja [recursos e limites](docs/FEATURES.md), [compatibilidade](docs/IPOD_COMPATIBILITY.md) e [testes](docs/TESTING.md).
+O app continua com UIKit em tela cheia para armv7/iOS 9, mensagens, notas de voz, filtros de conversas, avatares e preferências de tela. Consulte [recursos e limites](docs/FEATURES.md), [compatibilidade](docs/IPOD_COMPATIBILITY.md) e [instruções nativas](native/README.md).
 
-O pacote destina-se ao iPod touch 5 (armv7), iOS 9.0 ou posterior, com jailbreak rootful. Ele instala apenas o cliente nativo; o backend precisa continuar configurado e em execução separadamente no computador servidor. Consulte [instalação](docs/INSTALLATION.md) e [build UIKit/Theos](native/README.md).
+### Compatibilidade do backend para imagens enviadas
+
+A rota `POST /api/media/upload` deve preservar `id` (ID da mensagem do WhatsApp) e retornar também `mediaId`, um identificador SHA-256 hexadecimal estável. Com esse campo, o app associa a foto enviada ao balão da conversa. A implementação compatível está no código-fonte deste repositório. Com um backend antigo, o envio ainda pode ser aceito, mas a foto aparece como ação **Baixar imagem**, em vez de entrar imediatamente no balão.
+
+O backend permanece no computador escolhido pelo usuário. O pacote Cydia instala somente o cliente; esta publicação não hospeda nem migra o servidor e não altera um túnel já existente. Para configurar o servidor, veja [instalação](docs/INSTALLATION.md).
 
 ## Instalar pelo Cydia
 
-Adicione `https://darkerzinn.github.io/whatspod/cydia/`, atualize as fontes e instale **WhatsPod**. As versões anteriores continuam no feed. Consulte [instruções da fonte](docs/CYDIA.md).
+Adicione `https://darkerzinn.github.io/whatspod/cydia/`, atualize as fontes e instale **WhatsPod 0.4.0**. As versões anteriores continuam no feed. O pacote exige iPod touch/iPhone armv7 com jailbreak rootful e iOS 9.0 ou posterior. Veja [instruções da fonte](docs/CYDIA.md).
 
 ## Executar o backend
 
-Requer Node.js 20 ou superior. No computador servidor:
+Requer Node.js 20 ou superior. No computador que já executa o servidor:
 
 ```sh
 npm install
 npm start
 ```
 
-O servidor escuta em `127.0.0.1:8080` por padrão. Para acesso remoto, configure senha e HTTPS seguindo [instalação](docs/INSTALLATION.md). No iPod, informe o endereço HTTPS e a senha do painel; para parear, escaneie o QR em **WhatsApp → Dispositivos conectados**.
+O padrão é `127.0.0.1:8080`. Para acesso pelo iPod, use a conexão HTTPS já configurada e informe no app o endereço do servidor e a senha do painel. Leia [instalação e conexão](docs/INSTALLATION.md); não exponha uma porta sem autenticação e TLS.
 
 ## Testes
 
@@ -33,4 +37,4 @@ O servidor escuta em `127.0.0.1:8080` por padrão. Para acesso remoto, configure
 npm test
 ```
 
-Os 20 testes automatizados cobrem autenticação/API, timeout, migração SQLite, filtros de conversas, avatar autenticado, limpeza de cache e regressões dos fluxos UIKit, áudio e imagens. O pareamento, desempenho, certificados e instalação ainda precisam de validação em iPod touch 5 real; veja [docs/TESTING.md](docs/TESTING.md).
+Os 22 testes automatizados cobrem autenticação/API, anexos aceitos e rejeitados, retorno `mediaId`, SQLite, mídia recebida, regressões do fluxo UIKit e compatibilidade do frontend legado. A build 0.4.0 foi compilada para armv7 e passou na validação de tela cheia/iOS 9. A instalação e o uso em um iPod físico ainda precisam ser verificados no aparelho; veja [testes](docs/TESTING.md).

@@ -10,10 +10,16 @@ static NSString * const IPWScreenPair = @"pair";
 static NSString * const IPWScreenChats = @"chats";
 static NSString * const IPWScreenConversation = @"conversation";
 static NSString * const IPWScreenSettings = @"settings";
+static NSString * const IPWUTIImage = @"public.image";
+static NSString * const IPWUTIMovie = @"public.movie";
+static NSString * const IPWUTIAudio = @"public.audio";
+static NSString * const IPWUTIPDF = @"com.adobe.pdf";
+static NSString * const IPWUTIText = @"public.plain-text";
+static NSString * const IPWUTIZip = @"public.zip-archive";
 
 typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSError *error);
 
-@interface IPWRootViewController () <AVAudioPlayerDelegate>
+@interface IPWRootViewController () <AVAudioPlayerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, UIDocumentPickerDelegate, UITextViewDelegate>
 @property (nonatomic, strong) NSURLSession *urlSession;
 @property (nonatomic, copy) NSString *serverAddress;
 @property (nonatomic, copy) NSString *screen;
@@ -49,6 +55,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIView *composerView;
 @property (nonatomic, strong) UITextField *messageField;
+@property (nonatomic, strong) UIButton *attachmentButton;
 @property (nonatomic, strong) UIButton *sendButton;
 @property (nonatomic, strong) UIButton *recordingCancelButton;
 @property (nonatomic, strong) UILabel *recordingStatusLabel;
@@ -75,6 +82,21 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 @property (nonatomic, assign) BOOL isRecording;
 @property (nonatomic, copy) NSString *currentAudioMediaID;
 @property (nonatomic, weak) UIButton *currentAudioButton;
+@property (nonatomic, strong) UIView *attachmentReviewView;
+@property (nonatomic, strong) UIImageView *attachmentPreviewImageView;
+@property (nonatomic, strong) UILabel *attachmentPreviewLabel;
+@property (nonatomic, strong) UILabel *attachmentFileNameLabel;
+@property (nonatomic, strong) UITextView *attachmentCaptionView;
+@property (nonatomic, strong) UILabel *attachmentCaptionPlaceholder;
+@property (nonatomic, strong) UIButton *attachmentReviewSendButton;
+@property (nonatomic, copy) NSString *pendingAttachmentPath;
+@property (nonatomic, copy) NSString *pendingAttachmentMIMEType;
+@property (nonatomic, copy) NSString *pendingAttachmentName;
+@property (nonatomic, strong) NSURL *pendingMovieSourceURL;
+@property (nonatomic, assign) BOOL pendingMovieHasSecurityScope;
+@property (nonatomic, strong) AVAssetExportSession *videoExportSession;
+@property (nonatomic, strong) UIAlertController *preparingMediaAlert;
+@property (nonatomic, assign) BOOL documentPickerAudioMode;
 - (void)stopQRActivity;
 - (void)handleExpiredPanelSession;
 - (void)routeToSessionState:(NSDictionary *)state startIfDisconnected:(BOOL)startIfDisconnected;
@@ -93,6 +115,11 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 - (CGFloat)textScale;
 - (CGFloat)densityScale;
 - (void)refreshStorageSummary;
+- (void)attachmentMenuTapped;
+- (void)discardPendingAttachment;
+- (void)releasePendingMovieAccess;
+- (void)setAttachmentUploadInProgress:(BOOL)inProgress;
+- (void)uploadPendingAttachment;
 - (void)requestPath:(NSString *)path method:(NSString *)method body:(NSDictionary *)body timeoutInterval:(NSTimeInterval)timeoutInterval completion:(IPWAPICompletion)completion;
 @end
 
@@ -169,6 +196,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 
 - (void)clearScreenContents {
     [self.view endEditing:YES];
+    [self discardPendingAttachment];
     [self stopQRActivity];
     [self cancelAudioRecordingAndDeleteFile];
     [self.audioPlayer stop];
@@ -197,12 +225,20 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.tableView = nil;
     self.composerView = nil;
     self.messageField = nil;
+    self.attachmentButton = nil;
     self.sendButton = nil;
     self.recordingCancelButton = nil;
     self.recordingStatusLabel = nil;
     self.recordingPulseView = nil;
     self.settingsStatusLabel = nil;
     self.storageStatusLabel = nil;
+    self.attachmentReviewView = nil;
+    self.attachmentPreviewImageView = nil;
+    self.attachmentPreviewLabel = nil;
+    self.attachmentFileNameLabel = nil;
+    self.attachmentCaptionView = nil;
+    self.attachmentCaptionPlaceholder = nil;
+    self.attachmentReviewSendButton = nil;
     self.textScaleControl = nil;
     self.densityScaleControl = nil;
     self.keyboardHeight = 0.0;
@@ -229,6 +265,28 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     button.layer.borderColor = [self.greenColor colorWithAlphaComponent:0.25].CGColor;
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return button;
+}
+
+- (UIImage *)attachmentIconImage {
+    CGSize size = CGSizeMake(24.0, 24.0);
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0.0);
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    [path moveToPoint:CGPointMake(16.5, 5.0)];
+    [path addCurveToPoint:CGPointMake(11.1, 5.2) controlPoint1:CGPointMake(14.8, 3.6) controlPoint2:CGPointMake(12.7, 3.7)];
+    [path addLineToPoint:CGPointMake(5.2, 11.1)];
+    [path addCurveToPoint:CGPointMake(5.2, 18.8) controlPoint1:CGPointMake(3.1, 13.2) controlPoint2:CGPointMake(3.1, 16.7)];
+    [path addCurveToPoint:CGPointMake(12.9, 18.8) controlPoint1:CGPointMake(7.3, 20.9) controlPoint2:CGPointMake(10.8, 20.9)];
+    [path addLineToPoint:CGPointMake(19.0, 12.7)];
+    [path addCurveToPoint:CGPointMake(16.0, 9.7) controlPoint1:CGPointMake(19.8, 11.8) controlPoint2:CGPointMake(17.2, 9.1)];
+    [path addLineToPoint:CGPointMake(10.0, 15.7)];
+    path.lineWidth = 2.2;
+    path.lineCapStyle = kCGLineCapRound;
+    path.lineJoinStyle = kCGLineJoinRound;
+    [self.greenColor setStroke];
+    [path stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
 }
 
 - (NSString *)displayNameForChat:(NSDictionary *)chat {
@@ -418,6 +476,13 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.composerView.layer.borderColor = [UIColor colorWithWhite:0.84 alpha:1.0].CGColor;
     self.composerView.layer.borderWidth = 0.5;
     [self.view addSubview:self.composerView];
+
+    self.attachmentButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [self.attachmentButton setImage:[self attachmentIconImage] forState:UIControlStateNormal];
+    self.attachmentButton.accessibilityLabel = @"Anexar foto, vídeo, áudio ou documento";
+    self.attachmentButton.accessibilityHint = @"Abre as opções de mídia e câmera frontal.";
+    [self.attachmentButton addTarget:self action:@selector(attachmentMenuTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.composerView addSubview:self.attachmentButton];
 
     self.messageField = [self textFieldWithPlaceholder:@"Mensagem" secure:NO];
     self.messageField.returnKeyType = UIReturnKeySend;
@@ -777,7 +842,9 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         CGFloat composerHeight = 60.0 * density;
         CGFloat composerY = MAX(0.0, height - composerHeight - self.keyboardHeight);
         self.composerView.frame = CGRectMake(0.0, composerY, width, composerHeight);
-        self.messageField.frame = CGRectMake(10.0, 9.0 * density, MAX(110.0, width - 82.0), 42.0 * density);
+        self.attachmentButton.frame = CGRectMake(5.0, 9.0 * density, 36.0, 42.0 * density);
+        self.attachmentButton.hidden = self.isRecording;
+        self.messageField.frame = CGRectMake(44.0, 9.0 * density, MAX(100.0, width - 112.0), 42.0 * density);
         self.messageField.font = [UIFont systemFontOfSize:16.0 * [self textScale]];
         self.sendButton.frame = CGRectMake(width - 58.0, 8.0 * density, 48.0, 44.0 * density);
         self.sendButton.layer.cornerRadius = 22.0 * density;
@@ -786,6 +853,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         self.recordingStatusLabel.frame = CGRectMake(99.0, 15.0 * density, MAX(80.0, width - 170.0), 30.0 * density);
         self.recordingStatusLabel.font = [UIFont systemFontOfSize:13.0 * [self textScale]];
         self.tableView.frame = CGRectMake(0.0, 0.0, width, composerY);
+        [self layoutAttachmentReview];
     } else if ([self.screen isEqualToString:IPWScreenSettings] && self.formScrollView) {
         self.formScrollView.frame = self.view.bounds;
         self.formScrollView.contentSize = CGSizeMake(width, 760.0);
@@ -1169,6 +1237,550 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     }];
 }
 
+- (void)attachmentMenuTapped {
+    if (!self.currentChat || !self.panelAuthenticated || self.isRecording) return;
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"Anexar" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Foto ou vídeo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self openMediaLibraryPicker]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Música ou áudio" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self openAudioDocumentPicker]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Documento" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self openDocumentPicker]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Câmera frontal" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self openFrontCamera]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    UIPopoverPresentationController *popover = menu.popoverPresentationController;
+    if (popover) {
+        popover.sourceView = self.attachmentButton;
+        popover.sourceRect = self.attachmentButton.bounds;
+        popover.permittedArrowDirections = UIPopoverArrowDirectionDown | UIPopoverArrowDirectionUp;
+    }
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)openMediaLibraryPicker {
+    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary]) {
+        [self showAlertWithMessage:@"A biblioteca de fotos não está disponível neste aparelho."];
+        return;
+    }
+    UIImagePickerController *picker = [[UIImagePickerController alloc] init];
+    picker.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
+    picker.mediaTypes = @[IPWUTIImage, IPWUTIMovie];
+    picker.allowsEditing = YES;
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)openFrontCamera {
+    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]) {
+        [self showAlertWithMessage:@"A câmera não está disponível neste aparelho."];
+        return;
+    }
+    if (![UIImagePickerController isCameraDeviceAvailable:UIImagePickerControllerCameraDeviceFront]) {
+        [self showAlertWithMessage:@"A câmera frontal não está disponível neste aparelho."];
+        return;
+    }
+    UIImagePickerController *picker = [[UIImagePickerController alloc] init];
+    picker.sourceType = UIImagePickerControllerSourceTypeCamera;
+    picker.mediaTypes = @[IPWUTIImage];
+    picker.cameraDevice = UIImagePickerControllerCameraDeviceFront;
+    picker.cameraCaptureMode = UIImagePickerControllerCameraCaptureModePhoto;
+    picker.allowsEditing = YES;
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)openAudioDocumentPicker {
+    self.documentPickerAudioMode = YES;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[IPWUTIAudio] inMode:UIDocumentPickerModeImport];
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)openDocumentPicker {
+    self.documentPickerAudioMode = NO;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[IPWUTIPDF, IPWUTIText, IPWUTIZip] inMode:UIDocumentPickerModeImport];
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (NSString *)outgoingMediaDirectoryPath {
+    NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:@"WhatsPodOutgoing"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
+    return directory;
+}
+
+- (NSString *)newOutgoingMediaPathWithExtension:(NSString *)extension {
+    NSString *name = [NSString stringWithFormat:@"%@.%@", [[NSUUID UUID] UUIDString], extension.lowercaseString];
+    return [[self outgoingMediaDirectoryPath] stringByAppendingPathComponent:name];
+}
+
+- (NSString *)mimeTypeForAttachmentExtension:(NSString *)extension audio:(BOOL)audio {
+    NSString *value = extension.lowercaseString;
+    if ([value isEqualToString:@"jpg"] || [value isEqualToString:@"jpeg"]) return @"image/jpeg";
+    if ([value isEqualToString:@"png"]) return @"image/png";
+    if ([value isEqualToString:@"gif"]) return @"image/gif";
+    if ([value isEqualToString:@"webp"]) return @"image/webp";
+    if ([value isEqualToString:@"mp4"]) return audio ? @"audio/mp4" : @"video/mp4";
+    if ([value isEqualToString:@"m4a"]) return @"audio/mp4";
+    if ([value isEqualToString:@"mp3"]) return @"audio/mpeg";
+    if ([value isEqualToString:@"aac"]) return @"audio/aac";
+    if ([value isEqualToString:@"wav"]) return @"audio/wav";
+    if ([value isEqualToString:@"ogg"] || [value isEqualToString:@"opus"]) return @"audio/ogg";
+    if ([value isEqualToString:@"pdf"]) return @"application/pdf";
+    if ([value isEqualToString:@"txt"]) return @"text/plain";
+    if ([value isEqualToString:@"zip"]) return @"application/zip";
+    return nil;
+}
+
+- (NSString *)writeOutgoingData:(NSData *)data extension:(NSString *)extension error:(NSError **)error {
+    NSString *path = [self newOutgoingMediaPathWithExtension:extension];
+    if (![data writeToFile:path options:NSDataWritingAtomic error:error]) return nil;
+    return path;
+}
+
+- (NSData *)JPEGDataForImage:(UIImage *)image {
+    if (!image || image.size.width < 1.0 || image.size.height < 1.0) return nil;
+    CGFloat scale = MIN(1.0, 1600.0 / MAX(image.size.width, image.size.height));
+    CGSize target = CGSizeMake(MAX(1.0, floor(image.size.width * scale)), MAX(1.0, floor(image.size.height * scale)));
+    UIGraphicsBeginImageContextWithOptions(target, YES, 1.0);
+    [image drawInRect:CGRectMake(0.0, 0.0, target.width, target.height)];
+    UIImage *normalized = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return normalized ? UIImageJPEGRepresentation(normalized, 0.82) : nil;
+}
+
+- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {
+    NSString *mediaType = [info objectForKey:UIImagePickerControllerMediaType];
+    UIImage *image = [info objectForKey:UIImagePickerControllerEditedImage] ?: [info objectForKey:UIImagePickerControllerOriginalImage];
+    NSURL *movieURL = [info objectForKey:UIImagePickerControllerMediaURL];
+    BOOL movieHasSecurityScope = movieURL ? [movieURL startAccessingSecurityScopedResource] : NO;
+    [self dismissViewControllerAnimated:YES completion:^{
+        if ([mediaType isEqualToString:IPWUTIImage] && image) {
+            if (movieHasSecurityScope) [movieURL stopAccessingSecurityScopedResource];
+            NSData *jpeg = [self JPEGDataForImage:image];
+            NSError *writeError = nil;
+            NSString *path = jpeg ? [self writeOutgoingData:jpeg extension:@"jpg" error:&writeError] : nil;
+            if (!path) { [self showAlertWithMessage:writeError.localizedDescription ?: @"Não foi possível preparar esta foto."]; return; }
+            [self showAttachmentReviewForPath:path mimeType:@"image/jpeg" fileName:@"foto.jpg"];
+        } else if ([mediaType isEqualToString:IPWUTIMovie] && movieURL) {
+            [self prepareMovieAtURL:movieURL securityScoped:movieHasSecurityScope];
+        } else {
+            if (movieHasSecurityScope) [movieURL stopAccessingSecurityScopedResource];
+            [self showAlertWithMessage:@"Este formato de mídia não pode ser aberto no WhatsPod."];
+        }
+    }];
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    self.documentPickerAudioMode = NO;
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
+    BOOL audioMode = self.documentPickerAudioMode;
+    self.documentPickerAudioMode = NO;
+    NSString *extension = url.pathExtension.lowercaseString;
+    NSString *mimeType = [self mimeTypeForAttachmentExtension:extension audio:audioMode];
+    BOOL allowedDocument = [mimeType isEqualToString:@"application/pdf"] || [mimeType isEqualToString:@"text/plain"] || [mimeType isEqualToString:@"application/zip"];
+    if (!mimeType || (audioMode && ![mimeType hasPrefix:@"audio/"]) || (!audioMode && !allowedDocument)) {
+        [self showAlertWithMessage:@"O servidor aceita áudio M4A, MP3, AAC, WAV ou OGG/Opus e documentos PDF, TXT ou ZIP. Este arquivo não está nesses formatos."];
+        return;
+    }
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    if (!url.isFileURL || ![[NSFileManager defaultManager] fileExistsAtPath:url.path]) {
+        if (scoped) [url stopAccessingSecurityScopedResource];
+        [self showAlertWithMessage:@"O arquivo escolhido não está mais acessível. Selecione-o novamente pelo provedor de documentos disponível no aparelho."];
+        return;
+    }
+    NSString *path = [self newOutgoingMediaPathWithExtension:extension];
+    NSError *copyError = nil;
+    BOOL copied = [[NSFileManager defaultManager] copyItemAtURL:url toURL:[NSURL fileURLWithPath:path] error:&copyError];
+    if (scoped) [url stopAccessingSecurityScopedResource];
+    if (!copied) { [self showAlertWithMessage:copyError.localizedDescription ?: @"Não foi possível importar este arquivo."]; return; }
+    NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
+    if ([[attributes objectForKey:NSFileSize] unsignedLongLongValue] > 12ULL * 1024ULL * 1024ULL) {
+        [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+        [self showAlertWithMessage:@"O limite de envio do servidor é 12 MiB por arquivo."];
+        return;
+    }
+    [self showAttachmentReviewForPath:path mimeType:mimeType fileName:url.lastPathComponent ?: [@"arquivo." stringByAppendingString:extension]];
+}
+
+- (void)prepareMovieAtURL:(NSURL *)url securityScoped:(BOOL)securityScoped {
+    self.pendingMovieSourceURL = url;
+    self.pendingMovieHasSecurityScope = securityScoped;
+    if (!url.isFileURL || ![[NSFileManager defaultManager] fileExistsAtPath:url.path]) {
+        [self releasePendingMovieAccess];
+        [self showAlertWithMessage:@"O vídeo escolhido não está mais acessível. Selecione-o novamente."];
+        return;
+    }
+    if ([url.pathExtension.lowercaseString isEqualToString:@"mp4"]) {
+        NSString *path = [self newOutgoingMediaPathWithExtension:@"mp4"];
+        NSError *copyError = nil;
+        BOOL copied = [[NSFileManager defaultManager] copyItemAtURL:url toURL:[NSURL fileURLWithPath:path] error:&copyError];
+        NSDictionary *attributes = copied ? [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil] : nil;
+        [self releasePendingMovieAccess];
+        if (!copied) { [self showAlertWithMessage:copyError.localizedDescription ?: @"Não foi possível importar este vídeo."]; return; }
+        if ([[attributes objectForKey:NSFileSize] unsignedLongLongValue] > 12ULL * 1024ULL * 1024ULL) {
+            [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+            [self showAlertWithMessage:@"O limite de envio do servidor é 12 MiB por arquivo."];
+            return;
+        }
+        [self showAttachmentReviewForPath:path mimeType:@"video/mp4" fileName:@"video.mp4"];
+        return;
+    }
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+    AVAssetExportSession *exporter = [[AVAssetExportSession alloc] initWithAsset:asset presetName:AVAssetExportPresetMediumQuality];
+    if (!exporter || ![exporter.supportedFileTypes containsObject:AVFileTypeMPEG4]) {
+        [self releasePendingMovieAccess];
+        [self showAlertWithMessage:@"Este vídeo não está em MP4 e o iPod não conseguiu convertê-lo para o formato aceito pelo servidor."];
+        return;
+    }
+    NSString *outputPath = [self newOutgoingMediaPathWithExtension:@"mp4"];
+    exporter.outputURL = [NSURL fileURLWithPath:outputPath];
+    exporter.outputFileType = AVFileTypeMPEG4;
+    exporter.shouldOptimizeForNetworkUse = YES;
+    self.videoExportSession = exporter;
+    self.preparingMediaAlert = [UIAlertController alertControllerWithTitle:@"Preparando vídeo" message:@"Convertendo para MP4 compatível…" preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:self.preparingMediaAlert animated:YES completion:nil];
+    __weak IPWRootViewController *weakSelf = self;
+    [exporter exportAsynchronouslyWithCompletionHandler:^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            IPWRootViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            AVAssetExportSessionStatus status = exporter.status;
+            NSError *exportError = exporter.error;
+            strongSelf.videoExportSession = nil;
+            [strongSelf releasePendingMovieAccess];
+            [strongSelf.preparingMediaAlert dismissViewControllerAnimated:YES completion:nil];
+            strongSelf.preparingMediaAlert = nil;
+            if (status != AVAssetExportSessionStatusCompleted) {
+                [[NSFileManager defaultManager] removeItemAtPath:outputPath error:nil];
+                [strongSelf showAlertWithMessage:exportError.localizedDescription ?: @"Não foi possível converter o vídeo para MP4."];
+                return;
+            }
+            NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:outputPath error:nil];
+            if ([[attributes objectForKey:NSFileSize] unsignedLongLongValue] > 12ULL * 1024ULL * 1024ULL) {
+                [[NSFileManager defaultManager] removeItemAtPath:outputPath error:nil];
+                [strongSelf showAlertWithMessage:@"O vídeo convertido excede o limite de envio de 12 MiB do servidor."];
+                return;
+            }
+            [strongSelf showAttachmentReviewForPath:outputPath mimeType:@"video/mp4" fileName:@"video.mp4"];
+        });
+    }];
+}
+
+- (void)showAttachmentReviewForPath:(NSString *)path mimeType:(NSString *)mimeType fileName:(NSString *)fileName {
+    NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
+    if ([[attributes objectForKey:NSFileSize] unsignedLongLongValue] > 12ULL * 1024ULL * 1024ULL) {
+        [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+        [self showAlertWithMessage:@"O limite de envio do servidor é 12 MiB por arquivo."];
+        return;
+    }
+    [self discardPendingAttachment];
+    self.pendingAttachmentPath = path;
+    self.pendingAttachmentMIMEType = mimeType;
+    self.pendingAttachmentName = fileName;
+    UIView *review = [[UIView alloc] initWithFrame:self.view.bounds];
+    review.backgroundColor = self.lightBackgroundColor;
+    self.attachmentReviewView = review;
+    [self.view addSubview:review];
+
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+    [cancel setTitle:@"Cancelar" forState:UIControlStateNormal];
+    cancel.tag = 8201;
+    [cancel addTarget:self action:@selector(cancelAttachmentReviewTapped) forControlEvents:UIControlEventTouchUpInside];
+    [review addSubview:cancel];
+    UILabel *heading = [self labelWithText:@"Prévia do anexo" font:[UIFont boldSystemFontOfSize:17.0] color:[UIColor darkTextColor] alignment:NSTextAlignmentCenter];
+    heading.tag = 8202;
+    [review addSubview:heading];
+    self.attachmentReviewSendButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [self.attachmentReviewSendButton setTitle:@"Enviar" forState:UIControlStateNormal];
+    [self.attachmentReviewSendButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.attachmentReviewSendButton.titleLabel.font = [UIFont boldSystemFontOfSize:15.0];
+    self.attachmentReviewSendButton.backgroundColor = self.greenColor;
+    self.attachmentReviewSendButton.layer.cornerRadius = 6.0;
+    self.attachmentReviewSendButton.tag = 8203;
+    [self.attachmentReviewSendButton addTarget:self action:@selector(uploadPendingAttachment) forControlEvents:UIControlEventTouchUpInside];
+    [review addSubview:self.attachmentReviewSendButton];
+
+    self.attachmentPreviewImageView = [[UIImageView alloc] initWithFrame:CGRectZero];
+    self.attachmentPreviewImageView.backgroundColor = [UIColor colorWithWhite:0.90 alpha:1.0];
+    self.attachmentPreviewImageView.contentMode = UIViewContentModeScaleAspectFit;
+    self.attachmentPreviewImageView.clipsToBounds = YES;
+    self.attachmentPreviewImageView.layer.cornerRadius = 8.0;
+    if ([mimeType hasPrefix:@"image/"]) self.attachmentPreviewImageView.image = [UIImage imageWithContentsOfFile:path];
+    [review addSubview:self.attachmentPreviewImageView];
+    NSString *kind = [mimeType hasPrefix:@"image/"] ? @"FOTO" : ([mimeType hasPrefix:@"video/"] ? @"VÍDEO MP4" : ([mimeType hasPrefix:@"audio/"] ? @"ÁUDIO" : fileName.pathExtension.uppercaseString));
+    self.attachmentPreviewLabel = [self labelWithText:kind font:[UIFont boldSystemFontOfSize:20.0] color:self.greenColor alignment:NSTextAlignmentCenter];
+    self.attachmentPreviewLabel.tag = 8204;
+    self.attachmentPreviewLabel.hidden = [mimeType hasPrefix:@"image/"];
+    [review addSubview:self.attachmentPreviewLabel];
+    NSDictionary *fileAttributes = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
+    NSString *sizeText = [self formattedByteCount:[[fileAttributes objectForKey:NSFileSize] unsignedIntegerValue]];
+    self.attachmentFileNameLabel = [self labelWithText:[NSString stringWithFormat:@"%@ · %@", fileName.lastPathComponent ?: fileName, sizeText] font:[UIFont systemFontOfSize:12.0] color:[UIColor darkGrayColor] alignment:NSTextAlignmentCenter];
+    self.attachmentFileNameLabel.tag = 8205;
+    [review addSubview:self.attachmentFileNameLabel];
+    self.attachmentCaptionView = [[UITextView alloc] initWithFrame:CGRectZero];
+    self.attachmentCaptionView.font = [UIFont systemFontOfSize:16.0 * [self textScale]];
+    self.attachmentCaptionView.backgroundColor = [UIColor whiteColor];
+    self.attachmentCaptionView.layer.borderColor = [UIColor colorWithWhite:0.82 alpha:1.0].CGColor;
+    self.attachmentCaptionView.layer.borderWidth = 0.7;
+    self.attachmentCaptionView.layer.cornerRadius = 7.0;
+    self.attachmentCaptionView.delegate = self;
+    self.attachmentCaptionView.textContainerInset = UIEdgeInsetsMake(8.0, 5.0, 8.0, 5.0);
+    [review addSubview:self.attachmentCaptionView];
+    self.attachmentCaptionPlaceholder = [self labelWithText:@"Adicionar uma legenda…" font:[UIFont systemFontOfSize:15.0] color:[UIColor grayColor] alignment:NSTextAlignmentLeft];
+    [review addSubview:self.attachmentCaptionPlaceholder];
+    [self.view setNeedsLayout];
+}
+
+- (void)layoutAttachmentReview {
+    if (!self.attachmentReviewView) return;
+    CGFloat width = self.view.bounds.size.width;
+    CGFloat height = MAX(240.0, self.view.bounds.size.height - self.keyboardHeight);
+    self.attachmentReviewView.frame = CGRectMake(0.0, 0.0, width, height);
+    UIButton *cancel = (UIButton *)[self.attachmentReviewView viewWithTag:8201];
+    UILabel *heading = (UILabel *)[self.attachmentReviewView viewWithTag:8202];
+    UIButton *send = (UIButton *)[self.attachmentReviewView viewWithTag:8203];
+    cancel.frame = CGRectMake(8.0, 7.0, 72.0, 40.0);
+    heading.frame = CGRectMake(82.0, 9.0, MAX(90.0, width - 164.0), 36.0);
+    send.frame = CGRectMake(width - 78.0, 7.0, 70.0, 40.0);
+    CGFloat captionY = MAX(144.0, height - 90.0);
+    CGFloat previewHeight = MAX(60.0, MIN(height * 0.58, captionY - 85.0));
+    self.attachmentPreviewImageView.frame = CGRectMake(14.0, 54.0, width - 28.0, previewHeight);
+    self.attachmentPreviewLabel.frame = self.attachmentPreviewImageView.frame;
+    self.attachmentFileNameLabel.frame = CGRectMake(12.0, CGRectGetMaxY(self.attachmentPreviewImageView.frame) + 3.0, width - 24.0, 26.0);
+    captionY = MAX(captionY, CGRectGetMaxY(self.attachmentFileNameLabel.frame) + 7.0);
+    self.attachmentCaptionView.frame = CGRectMake(12.0, captionY, width - 24.0, 82.0);
+    self.attachmentCaptionPlaceholder.frame = CGRectMake(22.0, captionY + 8.0, width - 44.0, 24.0);
+    self.attachmentCaptionPlaceholder.hidden = self.attachmentCaptionView.text.length > 0;
+}
+
+- (void)textViewDidChange:(UITextView *)textView {
+    self.attachmentCaptionPlaceholder.hidden = textView.text.length > 0;
+}
+
+- (BOOL)textView:(UITextView *)textView shouldChangeTextInRange:(NSRange)range replacementText:(NSString *)text {
+    NSUInteger newLength = textView.text.length - range.length + text.length;
+    return newLength <= 1000;
+}
+
+- (void)cancelAttachmentReviewTapped {
+    [self discardPendingAttachment];
+    [self.attachmentReviewView removeFromSuperview];
+    self.attachmentReviewView = nil;
+    self.attachmentPreviewImageView = nil;
+    self.attachmentPreviewLabel = nil;
+    self.attachmentFileNameLabel = nil;
+    self.attachmentCaptionView = nil;
+    self.attachmentCaptionPlaceholder = nil;
+    self.attachmentReviewSendButton = nil;
+    [self.view setNeedsLayout];
+}
+
+- (void)discardPendingAttachment {
+    if (self.videoExportSession && self.videoExportSession.status == AVAssetExportSessionStatusExporting) {
+        [self.videoExportSession cancelExport];
+        [self.preparingMediaAlert dismissViewControllerAnimated:YES completion:nil];
+        self.preparingMediaAlert = nil;
+    }
+    self.videoExportSession = nil;
+    [self releasePendingMovieAccess];
+    if (self.pendingAttachmentPath.length > 0) [[NSFileManager defaultManager] removeItemAtPath:self.pendingAttachmentPath error:nil];
+    self.pendingAttachmentPath = nil;
+    self.pendingAttachmentMIMEType = nil;
+    self.pendingAttachmentName = nil;
+}
+
+- (void)releasePendingMovieAccess {
+    if (self.pendingMovieHasSecurityScope) [self.pendingMovieSourceURL stopAccessingSecurityScopedResource];
+    self.pendingMovieSourceURL = nil;
+    self.pendingMovieHasSecurityScope = NO;
+}
+
+- (BOOL)writeData:(NSData *)data toOutputStream:(NSOutputStream *)stream {
+    const uint8_t *bytes = (const uint8_t *)data.bytes;
+    NSUInteger remaining = data.length;
+    while (remaining > 0) {
+        NSInteger written = [stream write:bytes maxLength:remaining];
+        if (written <= 0) return NO;
+        bytes += written;
+        remaining -= (NSUInteger)written;
+    }
+    return YES;
+}
+
+- (NSString *)multipartBodyPathForAttachment:(NSString *)filePath boundary:(NSString *)boundary chatID:(NSString *)chatID caption:(NSString *)caption fileName:(NSString *)fileName mimeType:(NSString *)mimeType error:(NSError **)error {
+    NSString *bodyPath = [self newOutgoingMediaPathWithExtension:@"multipart"];
+    NSOutputStream *output = [NSOutputStream outputStreamToFileAtPath:bodyPath append:NO];
+    [output open];
+    BOOL success = output && output.streamStatus == NSStreamStatusOpen;
+    NSString *safeName = [[fileName stringByReplacingOccurrencesOfString:@"\"" withString:@"_"] stringByReplacingOccurrencesOfString:@"\r" withString:@"_"];
+    safeName = [safeName stringByReplacingOccurrencesOfString:@"\n" withString:@"_"];
+    NSArray *parts = @[
+        [NSString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"chatId\"\r\n\r\n%@\r\n", boundary, chatID],
+        [NSString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n%@\r\n", boundary, caption ?: @""],
+        [NSString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%@\"\r\nContent-Type: %@\r\n\r\n", boundary, safeName, mimeType]
+    ];
+    for (NSString *part in parts) {
+        if (!success) break;
+        NSData *data = [part dataUsingEncoding:NSUTF8StringEncoding];
+        if (![self writeData:data toOutputStream:output]) { success = NO; break; }
+    }
+    NSInputStream *input = nil;
+    if (success) {
+        input = [NSInputStream inputStreamWithFileAtPath:filePath];
+        [input open];
+        if (!input || input.streamStatus != NSStreamStatusOpen) success = NO;
+        uint8_t buffer[65536];
+        NSInteger count = 0;
+        while (success && (count = [input read:buffer maxLength:sizeof(buffer)]) > 0) {
+            if (![self writeData:[NSData dataWithBytes:buffer length:(NSUInteger)count] toOutputStream:output]) { success = NO; break; }
+        }
+        if (count < 0) success = NO;
+        if (!success && input.streamError && error) *error = input.streamError;
+        [input close];
+    }
+    if (success) {
+        NSData *ending = [[NSString stringWithFormat:@"\r\n--%@--\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding];
+        success = [self writeData:ending toOutputStream:output];
+    }
+    if (output.streamError && error) *error = output.streamError;
+    [output close];
+    if (!success) {
+        [[NSFileManager defaultManager] removeItemAtPath:bodyPath error:nil];
+        if (error && !*error) *error = [NSError errorWithDomain:@"WhatsPod" code:2 userInfo:@{NSLocalizedDescriptionKey: @"Não foi possível preparar o arquivo para envio."}];
+        return nil;
+    }
+    return bodyPath;
+}
+
+- (void)closeAttachmentReview {
+    [self discardPendingAttachment];
+    [self.attachmentReviewView removeFromSuperview];
+    self.attachmentReviewView = nil;
+    self.attachmentPreviewImageView = nil;
+    self.attachmentPreviewLabel = nil;
+    self.attachmentFileNameLabel = nil;
+    self.attachmentCaptionView = nil;
+    self.attachmentCaptionPlaceholder = nil;
+    self.attachmentReviewSendButton = nil;
+    [self.view setNeedsLayout];
+}
+
+- (void)setAttachmentUploadInProgress:(BOOL)inProgress {
+    self.attachmentReviewSendButton.enabled = !inProgress;
+    UIButton *cancel = (UIButton *)[self.attachmentReviewView viewWithTag:8201];
+    cancel.enabled = !inProgress;
+    self.attachmentButton.enabled = !inProgress;
+    self.navigationItem.rightBarButtonItem.enabled = !inProgress;
+    self.navigationItem.leftBarButtonItem.customView.userInteractionEnabled = !inProgress;
+    if (inProgress) [self.attachmentReviewSendButton setTitle:@"Preparando…" forState:UIControlStateNormal];
+    else if ([self.attachmentReviewSendButton.currentTitle isEqualToString:@"Preparando…"] || [self.attachmentReviewSendButton.currentTitle isEqualToString:@"Enviando…"]) {
+        [self.attachmentReviewSendButton setTitle:@"Enviar" forState:UIControlStateNormal];
+    }
+}
+
+- (void)uploadPendingAttachment {
+    if (!self.pendingAttachmentPath.length || !self.currentChat || !self.panelAuthenticated) {
+        [self showAlertWithMessage:@"Não foi possível iniciar o envio. Reabra a conversa e selecione o arquivo novamente."];
+        return;
+    }
+    NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:self.pendingAttachmentPath error:nil];
+    unsigned long long fileSize = [[attributes objectForKey:NSFileSize] unsignedLongLongValue];
+    if (![attributes[NSFileType] isEqualToString:NSFileTypeRegular] || fileSize == 0) {
+        [self showAlertWithMessage:@"O arquivo selecionado não está mais disponível. Escolha-o novamente."];
+        return;
+    }
+    if (fileSize > 12ULL * 1024ULL * 1024ULL) {
+        [self showAlertWithMessage:@"O limite de envio do servidor é 12 MiB por arquivo."];
+        return;
+    }
+    [self.attachmentCaptionView resignFirstResponder];
+    [self setAttachmentUploadInProgress:YES];
+    NSString *filePath = [self.pendingAttachmentPath copy];
+    NSString *fileName = [self.pendingAttachmentName copy] ?: @"arquivo";
+    NSString *mimeType = [self.pendingAttachmentMIMEType copy] ?: @"application/octet-stream";
+    NSString *caption = [self.attachmentCaptionView.text copy] ?: @"";
+    NSString *chatID = [[self.currentChat objectForKey:@"id"] copy] ?: @"";
+    NSString *boundary = [NSString stringWithFormat:@"----WhatsPodBoundary%@", [[NSUUID UUID] UUIDString]];
+    __weak IPWRootViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        IPWRootViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        NSError *writeError = nil;
+        NSString *bodyPath = [strongSelf multipartBodyPathForAttachment:filePath boundary:boundary chatID:chatID caption:caption fileName:fileName mimeType:mimeType error:&writeError];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            IPWRootViewController *controller = weakSelf;
+            if (!controller) { if (bodyPath) [[NSFileManager defaultManager] removeItemAtPath:bodyPath error:nil]; return; }
+            if (!bodyPath) {
+                [controller setAttachmentUploadInProgress:NO];
+                [controller showAlertWithMessage:writeError.localizedDescription ?: @"Não foi possível preparar o arquivo."];
+                return;
+            }
+            NSString *base = controller.serverAddress ?: @"";
+            while ([base hasSuffix:@"/"]) base = [base substringToIndex:base.length - 1];
+            NSURL *url = [NSURL URLWithString:[base stringByAppendingString:@"/api/media/upload"]];
+            if (!url) {
+                [[NSFileManager defaultManager] removeItemAtPath:bodyPath error:nil];
+                [controller setAttachmentUploadInProgress:NO];
+                [controller showAlertWithMessage:@"Endereço do servidor inválido."];
+                return;
+            }
+            NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:120.0];
+            request.HTTPMethod = @"POST";
+            [request setValue:[NSString stringWithFormat:@"multipart/form-data; boundary=%@", boundary] forHTTPHeaderField:@"Content-Type"];
+            [request setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
+            [controller.attachmentReviewSendButton setTitle:@"Enviando…" forState:UIControlStateNormal];
+            NSURLSessionUploadTask *task = [controller.urlSession uploadTaskWithRequest:request fromFile:[NSURL fileURLWithPath:bodyPath] completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+                NSInteger statusCode = [(NSHTTPURLResponse *)response statusCode];
+                NSDictionary *result = @{};
+                if (data.length > 0) {
+                    id parsed = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingAllowFragments error:nil];
+                    if ([parsed isKindOfClass:[NSDictionary class]]) result = parsed;
+                }
+                [[NSFileManager defaultManager] removeItemAtPath:bodyPath error:nil];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    IPWRootViewController *active = weakSelf;
+                    if (!active) return;
+                    if (statusCode == 401) { [active handleExpiredPanelSession]; return; }
+                    if (error || statusCode < 200 || statusCode >= 300) {
+                        [active setAttachmentUploadInProgress:NO];
+                        [active.attachmentReviewSendButton setTitle:@"Tentar novamente" forState:UIControlStateNormal];
+                        NSString *message = [result objectForKey:@"error"] ?: (error ? @"Não foi possível confirmar se o envio terminou. Confira a conversa antes de tentar novamente para evitar duplicatas." : @"Não foi possível enviar o arquivo.");
+                        [active showAlertWithMessage:message];
+                        return;
+                    }
+                    id mediaIDValue = [result objectForKey:@"mediaId"];
+                    NSString *mediaID = [mediaIDValue isKindOfClass:[NSString class]] ? mediaIDValue : @"";
+                    BOOL cachedImage = NO;
+                    if ([mimeType hasPrefix:@"image/"] && mediaID.length > 0) {
+                        NSString *cachePath = [active imageCachePathForMediaID:mediaID];
+                        if (cachePath.length > 0) {
+                            NSFileManager *fileManager = [NSFileManager defaultManager];
+                            if ([fileManager fileExistsAtPath:cachePath]) cachedImage = YES;
+                            else {
+                                NSError *cacheError = nil;
+                                cachedImage = [fileManager moveItemAtPath:filePath toPath:cachePath error:&cacheError];
+                                if (!cachedImage) cachedImage = [fileManager copyItemAtPath:filePath toPath:cachePath error:nil];
+                            }
+                        }
+                    }
+                    [active closeAttachmentReview];
+                    NSString *activeChatID = [[active.currentChat objectForKey:@"id"] isKindOfClass:[NSString class]] ? [active.currentChat objectForKey:@"id"] : @"";
+                    if ([activeChatID isEqualToString:chatID]) [active loadMessagesForCurrentChat];
+                    [active loadChatsWithSearch:active.searchBar.text ?: @""];
+                    if ([mimeType hasPrefix:@"image/"] && mediaID.length == 0 && !cachedImage) {
+                        NSLog(@"WhatsPod: servidor sem mediaId; imagem ficará disponível pelo botão Baixar imagem.");
+                    }
+                });
+            }];
+            [task resume];
+        });
+    });
+}
+
 - (void)sendMessageTapped {
     if (!self.panelAuthenticated) return;
     NSString *text = [self.messageField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -1279,6 +1891,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.isRecording = YES;
     self.recordingStartedAt = [NSDate date];
     self.messageField.hidden = YES;
+    self.attachmentButton.hidden = YES;
     self.recordingCancelButton.hidden = NO;
     self.recordingStatusLabel.hidden = NO;
     self.recordingPulseView.hidden = NO;
@@ -1365,6 +1978,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.recordingStatusLabel.hidden = YES;
     self.recordingCancelButton.hidden = YES;
     self.messageField.hidden = NO;
+    self.attachmentButton.hidden = NO;
     self.recordingStatusLabel.text = @"Gravando  00:00";
     [self updateSendButtonAppearance];
     [self.view setNeedsLayout];

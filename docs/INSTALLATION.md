@@ -1,37 +1,41 @@
-# Instalação e conexão do iPod
+# Instalação e conexão do WhatsPod
 
-## 1. Backend no computador
+## 1. Backend no computador existente
 
-Instale Node.js 20+. Na raiz do projeto:
+O WhatsPod continua usando o backend Node.js/Baileys no computador escolhido pelo usuário; o pacote Cydia instala somente o app. Requer Node.js 20 ou superior. Na raiz do projeto:
 
 ```sh
 npm install
 npm start
 ```
 
-O backend abre em `127.0.0.1:8080`. A primeira inicialização sem `APP_PASSWORD` cria uma senha aleatória em `.first-run-password` na raiz, com permissão de arquivo restrita ao usuário do processo. Use-a para entrar; depois configure uma senha forte em `.env` para manter o mesmo acesso. O painel não imprime o valor da senha nos logs. A sessão WhatsApp só começa quando o operador escolhe **Iniciar vinculação**.
+O backend abre em `127.0.0.1:8080`. Na primeira inicialização sem `APP_PASSWORD`, uma senha aleatória é criada em `.first-run-password`; depois defina uma senha forte em `.env` para manter o acesso. A sessão WhatsApp só começa quando o operador escolhe iniciar o pareamento.
 
-## 2. Acesso pela rede local
+Se a API já está acessível pelo túnel HTTPS existente, mantenha a configuração atual. Esta release não troca o host, não publica um servidor e não altera o túnel.
 
-O modo LAN exige senha e HTTPS. Copie `.env.example` para `.env`, defina `HOST=0.0.0.0`, `APP_PASSWORD` e caminhos para `TLS_KEY_PATH` e `TLS_CERT_PATH`. Use certificado confiável pelo iPod (iOS 9 pode não confiar em autoridades/certificados modernos); um certificado autoassinado tende a exigir instalação manual de confiança no dispositivo. Não encaminhe a porta do roteador para a internet.
+## 2. Compatibilidade para fotos enviadas
 
-Abra no iPod `https://IP-DO-COMPUTADOR:8080`. Libere a porta somente na rede privada e no firewall para os dispositivos necessários. O aplicativo não fornece configuração automática de certificados.
+O endpoint `POST /api/media/upload` recebe `chatId`, `caption` (opcional), o arquivo `file` e, para nota de voz, `voiceNote=true`. O servidor mantém autenticação e validação de origem, aceita um arquivo por vez, limita o upload a 12 MiB e remove o temporário depois do envio.
 
-Para carregar `.env`, instale `dotenv` (incluído como dependência); o servidor carrega o arquivo da raiz do projeto. Mantenha `.env`, a chave em `backend/sessions/` e o banco em diretório sem compartilhamento público.
+Para a foto enviada aparecer imediatamente no balão, a resposta precisa conter:
 
-## 3. Vincular o WhatsApp
+```json
+{ "ok": true, "id": "ID da mensagem WhatsApp", "mediaId": "sha256 hexadecimal de 64 caracteres" }
+```
 
-1. Entre na interface e informe a senha do servidor.
+`mediaId` é calculado como SHA-256 de `chatId + "|" + id` para imagens e áudios; para vídeo e documento, pode ser `null`. O app usa o valor para localizar a mensagem própria no histórico e colocar a imagem enviada no cache local. A implementação compatível está em `backend/src/api/application.js`, com testes em `tests/backend.test.js`.
+
+Um backend anterior que responde somente `{ "ok": true, "id": ... }` ainda pode concluir o envio do anexo, mas a imagem pode aparecer com a opção **Baixar imagem** em vez de ser exibida de imediato. Atualize a cópia do backend que roda no computador antes de depender da exibição automática.
+
+## 3. Instalar o app no iPod
+
+No Cydia, adicione a fonte `https://darkerzinn.github.io/whatspod/cydia/`, atualize as fontes e instale **WhatsPod 0.4.0**. O pacote é destinado a armv7, jailbreak rootful e iOS 9.0 ou posterior; não instala Node.js nem o backend. Se preferir, baixe o `.deb` pela [página do projeto](https://darkerzinn.github.io/whatspod/).
+
+## 4. Conectar e parear
+
+1. Abra o WhatsPod e informe o endereço HTTPS do servidor e a senha do painel.
 2. Toque em **Iniciar vinculação** e aguarde o QR.
-3. No telefone principal, abra WhatsApp > **Dispositivos conectados** > **Conectar dispositivo** e escaneie o QR.
-4. O painel muda para a lista quando Baileys reportar conexão.
+3. No telefone principal, abra WhatsApp → **Dispositivos conectados** → **Conectar dispositivo** e escaneie o QR.
+4. Quando o app carregar as conversas, abra um chat. Para anexos, toque no clipe, selecione a mídia, confira a prévia/legenda e toque em **Enviar**.
 
-O QR é servido somente por endpoint autenticado e não é gravado em logs. As credenciais cifradas ficam em `backend/sessions/`; a sessão pode sobreviver a reinicializações. Para desvincular, use **Sair da sessão** nas configurações da interface.
-
-## 4. Início automático
-
-Use um gerenciador de processos do sistema (por exemplo, systemd no Linux, Serviço do Windows ou PM2) configurado para executar `npm start` a partir da raiz do projeto. Restrinja o usuário do serviço e as permissões do diretório. Não configure reinício que exponha o serviço sem TLS.
-
-## 5. iOS 9/jailbreak
-
-O frontend é estático e pode ser servido pelo backend. Abra a URL no Safari e use o recurso de adicionar à Tela de Início quando disponível; o modo standalone/push moderno não é pressuposto. Não há pacote Cydia neste MVP. Uma eventual embalagem Theos requer validar toolchain 32-bit e WebView no aparelho; consulte o relatório de [compatibilidade](IPOD_COMPATIBILITY.md).
+Use um certificado aceito pelo iOS 9 e restrinja o acesso ao servidor. O QR deve ser tratado como credencial de pareamento; não o compartilhe. Leia também [segurança](SECURITY.md) e [compatibilidade](IPOD_COMPATIBILITY.md).

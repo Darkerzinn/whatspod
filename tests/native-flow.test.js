@@ -203,3 +203,48 @@ test('listas separadas, avatares e controles de densidade/armazenamento são nat
   assert.match(methodBody('- (void)viewDidLayoutSubviews {'), /densityScale/);
   assert.match(source, /imageCachePathForMediaID/);
 });
+
+test('clipe nativo oferece mídia compatível, câmera frontal e revisão com legenda antes de enviar', function () {
+  const menu = methodBody('- (void)attachmentMenuTapped {');
+  for (const item of ['Foto ou vídeo', 'Música ou áudio', 'Documento', 'Câmera frontal']) {
+    assert.ok(menu.includes(`@"${item}"`), `Opção ausente no clipe: ${item}`);
+  }
+  const camera = methodBody('- (void)openFrontCamera {');
+  assert.match(camera, /UIImagePickerControllerCameraDeviceFront/);
+  assert.match(camera, /isCameraDeviceAvailable/);
+  assert.match(camera, /IPWUTIImage/);
+  const picker = methodBody('- (void)imagePickerController:(UIImagePickerController \*)picker didFinishPickingMediaWithInfo:\(NSDictionary \*)info {');
+  assert.match(picker, /UIImagePickerControllerEditedImage/);
+  assert.match(picker, /JPEGDataForImage/);
+  assert.match(picker, /showAttachmentReviewForPath/);
+  assert.match(picker, /startAccessingSecurityScopedResource/);
+  const review = methodBody('- (void)showAttachmentReviewForPath:(NSString \*)path mimeType:\(NSString \*)mimeType fileName:\(NSString \*)fileName {');
+  assert.match(review, /UITextView/);
+  assert.match(review, /@"Enviar"/);
+  assert.match(methodBody('- (void)uploadPendingAttachment {'), /\/api\/media\/upload/);
+  assert.match(methodBody('- (void)uploadPendingAttachment {'), /loadMessagesForCurrentChat/);
+  assert.match(methodBody('- (NSString \*)multipartBodyPathForAttachment:'), /name=\\\"caption/);
+  assert.match(source, /12ULL \* 1024ULL \* 1024ULL/);
+  assert.match(plistSource, /NSCameraUsageDescription/);
+  assert.match(plistSource, /NSPhotoLibraryUsageDescription/);
+});
+
+test('upload de anexo valida streams, mantém o chat-alvo e coloca a foto enviada no cache pelo mediaId', function () {
+  const upload = methodBody('- (void)uploadPendingAttachment {');
+  assert.match(upload, /mediaId/);
+  assert.match(upload, /imageCachePathForMediaID/);
+  assert.match(upload, /moveItemAtPath:filePath toPath:cachePath/);
+  assert.match(upload, /activeChatID isEqualToString:chatID/);
+  assert.match(upload, /setAttachmentUploadInProgress/);
+
+  const multipart = methodBody('- (NSString *)multipartBodyPathForAttachment:');
+  assert.match(multipart, /output\.streamStatus == NSStreamStatusOpen/);
+  assert.match(multipart, /input\.streamStatus != NSStreamStatusOpen/);
+
+  const documentPicker = methodBody('- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {');
+  assert.match(documentPicker, /startAccessingSecurityScopedResource/);
+  assert.match(documentPicker, /fileExistsAtPath:url\.path/);
+  assert.match(documentPicker, /copyItemAtURL/);
+  assert.match(source, /prepareMovieAtURL:.*securityScoped:/);
+  assert.match(source, /releasePendingMovieAccess/);
+});
