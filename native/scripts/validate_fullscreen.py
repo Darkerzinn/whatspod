@@ -79,9 +79,9 @@ def inspect_app(app):
         if dimensions != expected["pixels"]:
             fail(f"dimensão inválida em {asset.name}: {dimensions}; esperada {expected['pixels']}")
 
-    if info.get("CFBundleShortVersionString") != "0.2.4":
-        fail("versão do bundle não é 0.2.4")
-    print("OK tela cheia: versão 0.2.4, retrato 640×1136 px, paisagem 1136×640 px.")
+    if info.get("CFBundleShortVersionString") != "0.2.5":
+        fail("versão do bundle não é 0.2.5")
+    print("OK tela cheia: versão 0.2.5, retrato 640×1136 px, paisagem 1136×640 px.")
 
 
 def main():

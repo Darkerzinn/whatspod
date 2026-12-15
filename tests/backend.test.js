@@ -16,10 +16,12 @@ const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ipod-whatsapp-test-'));
 function createFakeSession() {
   const emitter = new EventEmitter();
   emitter.status = 'disconnected';
-  emitter.snapshot = function () { return { status: emitter.status, connected: emitter.status === 'connected', qrAvailable: false, lastError: null, updatedAt: Date.now() }; };
-  emitter.getQr = function () { return null; };
-  emitter.start = async function () { emitter.status = 'pairing'; return emitter.snapshot(); };
-  emitter.logout = async function () { emitter.status = 'disconnected'; return emitter.snapshot(); };
+  emitter.qr = null;
+  emitter.startedWith = [];
+  emitter.snapshot = function () { return { status: emitter.status, connected: emitter.status === 'connected', qrAvailable: Boolean(emitter.qr), lastError: null, updatedAt: Date.now() }; };
+  emitter.getQr = function () { return emitter.qr; };
+  emitter.start = async function (refresh) { emitter.startedWith.push(Boolean(refresh)); emitter.status = 'pairing'; emitter.qr = 'test-qr-data'; return emitter.snapshot(); };
+  emitter.logout = async function () { emitter.status = 'disconnected'; emitter.qr = null; return emitter.snapshot(); };
   emitter.sendText = async function () { return { key: { id: 'out-1' } }; };
   emitter.sendMedia = async function () { return { key: { id: 'media-1' } }; };
   return emitter;
@@ -60,21 +62,54 @@ test('autenticação da API, mutações e respostas explícitas para endpoints n
   assert.equal(chats.status, 200);
   assert.equal((await chats.json()).chats.length, 1);
 
+  const initialStatus = await fetch(base + '/api/session/status', { headers: { Cookie: cookie } });
+  assert.equal((await initialStatus.json()).status, 'disconnected');
+
   const forged = await fetch(base + '/api/session/start', {
     method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: 'https://attacker.example' }, body: JSON.stringify({})
   });
   assert.equal(forged.status, 403);
 
   const started = await fetch(base + '/api/session/start', {
-    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: origin }, body: JSON.stringify({})
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: origin }, body: JSON.stringify({ refresh: false })
   });
   assert.equal(started.status, 200);
   assert.equal((await started.json()).status, 'pairing');
+  assert.deepEqual(session.startedWith, [false]);
+
+  const qrResponse = await fetch(base + '/api/session/qr', { headers: { Cookie: cookie } });
+  assert.equal(qrResponse.status, 200);
+  const qrBody = await qrResponse.json();
+  assert.equal(qrBody.expiresInSeconds, 60);
+  assert.match(qrBody.dataUrl, /^data:image\/png;base64,/);
+
+  const refreshed = await fetch(base + '/api/session/start', {
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: origin }, body: JSON.stringify({ refresh: true })
+  });
+  assert.equal(refreshed.status, 200);
+  assert.deepEqual(session.startedWith, [false, true]);
+
+  const whatsappLogout = await fetch(base + '/api/session/logout', {
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: origin }, body: JSON.stringify({})
+  });
+  assert.equal(whatsappLogout.status, 200);
+  assert.equal((await whatsappLogout.json()).ok, true);
+  const panelStillAuthenticated = await fetch(base + '/api/session/status', { headers: { Cookie: cookie } });
+  assert.equal(panelStillAuthenticated.status, 200);
+  assert.equal((await panelStillAuthenticated.json()).status, 'disconnected');
 
   const calls = await fetch(base + '/api/calls/start', {
     method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: origin }, body: JSON.stringify({})
   });
   assert.equal(calls.status, 501);
+
+  const panelLogout = await fetch(base + '/api/auth/logout', {
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', Origin: origin }, body: JSON.stringify({})
+  });
+  assert.equal(panelLogout.status, 200);
+  assert.match(panelLogout.headers.get('set-cookie'), /Max-Age=0/);
+  const afterPanelLogout = await fetch(base + '/api/session/status', { headers: { Cookie: cookie } });
+  assert.equal(afterPanelLogout.status, 401);
 });
 
 test('Baileys auth state persiste cifrado e recupera chaves', async function () {

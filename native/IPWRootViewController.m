@@ -21,9 +21,14 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 @property (nonatomic, assign) NSInteger lastEventID;
 @property (nonatomic, assign) NSUInteger statusPollCount;
 @property (nonatomic, assign) BOOL pollingEvents;
+@property (nonatomic, assign) BOOL panelAuthenticated;
+@property (nonatomic, assign) BOOL qrRequestInFlight;
 @property (nonatomic, assign) CGFloat keyboardHeight;
 @property (nonatomic, strong) NSTimer *eventsTimer;
 @property (nonatomic, strong) NSTimer *statusTimer;
+@property (nonatomic, strong) NSTimer *qrPollTimer;
+@property (nonatomic, strong) NSTimer *qrExpirationTimer;
+@property (nonatomic, strong) NSDictionary *sessionState;
 @property (nonatomic, strong) UIScrollView *formScrollView;
 @property (nonatomic, strong) UILabel *formHeadingLabel;
 @property (nonatomic, strong) UILabel *formDescriptionLabel;
@@ -32,6 +37,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 @property (nonatomic, strong) UITextField *passwordField;
 @property (nonatomic, strong) UIButton *connectButton;
 @property (nonatomic, strong) UILabel *pairStatusLabel;
+@property (nonatomic, strong) UIActivityIndicatorView *pairActivityIndicator;
 @property (nonatomic, strong) UIImageView *qrImageView;
 @property (nonatomic, strong) UIButton *startPairingButton;
 @property (nonatomic, strong) UIButton *refreshQRButton;
@@ -42,6 +48,12 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 @property (nonatomic, strong) UITextField *messageField;
 @property (nonatomic, strong) UIButton *sendButton;
 @property (nonatomic, strong) UILabel *settingsStatusLabel;
+- (void)stopQRActivity;
+- (void)handleExpiredPanelSession;
+- (void)routeToSessionState:(NSDictionary *)state startIfDisconnected:(BOOL)startIfDisconnected;
+- (void)updatePairScreenFromState:(NSDictionary *)state;
+- (void)loadQRCode;
+- (void)clearPanelCookie;
 @end
 
 @implementation IPWRootViewController
@@ -72,6 +84,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.chats = @[];
     self.messages = @[];
     self.lastEventID = 0;
+    self.sessionState = @{ @"status": @"disconnected", @"connected": @NO, @"qrAvailable": @NO };
 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardWillChangeFrame:) name:UIKeyboardWillChangeFrameNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardWillChangeFrame:) name:UIKeyboardWillHideNotification object:nil];
@@ -81,6 +94,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self stopPolling];
+    [self stopQRActivity];
     [self.urlSession invalidateAndCancel];
 }
 
@@ -94,6 +108,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 
 - (void)clearScreenContents {
     [self.view endEditing:YES];
+    [self stopQRActivity];
     for (UIView *subview in [self.view.subviews copy]) {
         [subview removeFromSuperview];
     }
@@ -105,6 +120,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.passwordField = nil;
     self.connectButton = nil;
     self.pairStatusLabel = nil;
+    self.pairActivityIndicator = nil;
     self.qrImageView = nil;
     self.startPairingButton = nil;
     self.refreshQRButton = nil;
@@ -162,6 +178,20 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.navigationItem.leftBarButtonItem = leftTitle ? [[UIBarButtonItem alloc] initWithTitle:leftTitle style:UIBarButtonItemStylePlain target:self action:leftAction] : nil;
 }
 
+- (UIBarButtonItem *)menuBarButtonItem {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.frame = CGRectMake(0.0, 0.0, 42.0, 36.0);
+    button.accessibilityLabel = @"Abrir menu";
+    button.accessibilityHint = @"Mostra Inicio, Configurações e opções de sessão.";
+    [button addTarget:self action:@selector(menuTapped) forControlEvents:UIControlEventTouchUpInside];
+    for (NSInteger index = 0; index < 3; index++) {
+        UIView *line = [[UIView alloc] initWithFrame:CGRectMake(10.0, 8.0 + index * 7.0, 22.0, 2.0)];
+        line.backgroundColor = [UIColor whiteColor];
+        [button addSubview:line];
+    }
+    return [[UIBarButtonItem alloc] initWithCustomView:button];
+}
+
 - (void)showServerScreenWithMessage:(NSString *)message {
     [self stopPolling];
     [self clearScreenContents];
@@ -205,10 +235,15 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 - (void)showPairScreenWithState:(NSDictionary *)state {
     [self clearScreenContents];
     self.screen = IPWScreenPair;
-    [self configureNavigationTitle:@"Vincular WhatsApp" rightTitle:@"Ajustes" rightAction:@selector(settingsTapped) leftTitle:nil leftAction:nil];
+    self.sessionState = state ?: self.sessionState;
+    [self configureNavigationTitle:@"Vincular WhatsApp" rightTitle:nil rightAction:nil leftTitle:nil leftAction:nil];
+    self.navigationItem.leftBarButtonItem = [self menuBarButtonItem];
 
-    self.pairStatusLabel = [self labelWithText:@"Servidor conectado. Inicie a vinculação para gerar um QR." font:[UIFont systemFontOfSize:14.0] color:[UIColor darkGrayColor] alignment:NSTextAlignmentCenter];
+    self.pairStatusLabel = [self labelWithText:@"Preparando o pareamento…" font:[UIFont systemFontOfSize:14.0] color:[UIColor darkGrayColor] alignment:NSTextAlignmentCenter];
     [self.view addSubview:self.pairStatusLabel];
+    self.pairActivityIndicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
+    self.pairActivityIndicator.hidesWhenStopped = YES;
+    [self.view addSubview:self.pairActivityIndicator];
     self.qrImageView = [[UIImageView alloc] initWithFrame:CGRectZero];
     self.qrImageView.backgroundColor = [UIColor whiteColor];
     self.qrImageView.contentMode = UIViewContentModeScaleAspectFit;
@@ -216,37 +251,24 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.qrImageView.layer.borderColor = [UIColor colorWithWhite:0.82 alpha:1.0].CGColor;
     [self.view addSubview:self.qrImageView];
 
-    UILabel *instructions = [self labelWithText:@"No telefone principal: WhatsApp → Dispositivos conectados → Conectar dispositivo. Escaneie este QR. Não compartilhe o código." font:[UIFont systemFontOfSize:13.0] color:[UIColor darkGrayColor] alignment:NSTextAlignmentCenter];
+    UILabel *instructions = [self labelWithText:@"No telefone principal, abra WhatsApp → Dispositivos conectados → Conectar dispositivo e escaneie o QR. Não compartilhe o código." font:[UIFont systemFontOfSize:13.0] color:[UIColor darkGrayColor] alignment:NSTextAlignmentCenter];
     instructions.tag = 503;
     [self.view addSubview:instructions];
 
-    self.startPairingButton = [self buttonWithTitle:@"Iniciar vinculação" action:@selector(startPairingTapped) primary:YES];
+    self.startPairingButton = [self buttonWithTitle:@"Iniciar pareamento" action:@selector(startPairingTapped) primary:YES];
     [self.view addSubview:self.startPairingButton];
     self.refreshQRButton = [self buttonWithTitle:@"Atualizar QR" action:@selector(refreshQRTapped) primary:NO];
     self.refreshQRButton.hidden = YES;
     [self.view addSubview:self.refreshQRButton];
-
-    NSString *status = [state objectForKey:@"status"];
-    NSString *lastError = [state objectForKey:@"lastError"];
-    if ([status isEqualToString:@"pairing"]) {
-        self.pairStatusLabel.text = @"Aguardando leitura do QR. O código expira após cerca de 60 segundos.";
-        self.startPairingButton.hidden = YES;
-        self.refreshQRButton.hidden = NO;
-        if ([[state objectForKey:@"qrAvailable"] boolValue]) [self loadQRCode];
-    } else if ([status isEqualToString:@"connecting"] || [status isEqualToString:@"reconnecting"]) {
-        self.pairStatusLabel.text = lastError.length ? lastError : @"Preparando conexão e QR…";
-        self.startPairingButton.hidden = YES;
-        self.refreshQRButton.hidden = NO;
-    } else if (lastError.length) {
-        self.pairStatusLabel.text = lastError;
-    }
+    [self updatePairScreenFromState:self.sessionState];
 }
 
 - (void)showChatsScreen {
     [self clearScreenContents];
     self.screen = IPWScreenChats;
     self.currentChat = nil;
-    [self configureNavigationTitle:@"WhatsPod" rightTitle:@"Ajustes" rightAction:@selector(settingsTapped) leftTitle:nil leftAction:nil];
+    [self configureNavigationTitle:@"WhatsPod" rightTitle:nil rightAction:nil leftTitle:nil leftAction:nil];
+    self.navigationItem.leftBarButtonItem = [self menuBarButtonItem];
 
     self.connectionStrip = [self labelWithText:@"●  Conectado ao WhatsApp" font:[UIFont systemFontOfSize:12.0] color:[UIColor whiteColor] alignment:NSTextAlignmentLeft];
     self.connectionStrip.backgroundColor = self.greenColor;
@@ -274,7 +296,8 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.screen = IPWScreenConversation;
     self.currentChat = chat;
     NSString *chatName = [chat objectForKey:@"name"] ?: @"Conversa";
-    [self configureNavigationTitle:chatName rightTitle:@"Ajustes" rightAction:@selector(settingsTapped) leftTitle:@"‹ Conversas" leftAction:@selector(backToChatsTapped)];
+    [self configureNavigationTitle:chatName rightTitle:@"Conversas" rightAction:@selector(backToChatsTapped) leftTitle:nil leftAction:nil];
+    self.navigationItem.leftBarButtonItem = [self menuBarButtonItem];
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.tableView.dataSource = self;
@@ -310,7 +333,8 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.settingsReturnScreen = self.screen;
     [self clearScreenContents];
     self.screen = IPWScreenSettings;
-    [self configureNavigationTitle:@"Configurações" rightTitle:nil rightAction:nil leftTitle:@"Voltar" leftAction:@selector(backFromSettingsTapped)];
+    [self configureNavigationTitle:@"Configurações" rightTitle:@"Voltar" rightAction:@selector(backFromSettingsTapped) leftTitle:nil leftAction:nil];
+    self.navigationItem.leftBarButtonItem = [self menuBarButtonItem];
 
     self.formScrollView = [[UIScrollView alloc] initWithFrame:self.view.bounds];
     self.formScrollView.alwaysBounceVertical = YES;
@@ -320,7 +344,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     self.settingsStatusLabel = [self labelWithText:@"Estado: consultando…" font:[UIFont systemFontOfSize:14.0] color:[UIColor darkGrayColor] alignment:NSTextAlignmentLeft];
     [self.formScrollView addSubview:self.settingsStatusLabel];
 
-    UIButton *disconnectButton = [self buttonWithTitle:@"Desconectar WhatsApp" action:@selector(logoutWhatsAppTapped) primary:NO];
+    UIButton *disconnectButton = [self buttonWithTitle:@"Sair da sessão do WhatsApp" action:@selector(logoutWhatsAppTapped) primary:NO];
     disconnectButton.tag = 601;
     [self.formScrollView addSubview:disconnectButton];
     UIButton *changeServerButton = [self buttonWithTitle:@"Trocar servidor" action:@selector(changeServerTapped) primary:NO];
@@ -333,7 +357,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     [self.formScrollView addSubview:self.noticeLabel];
 
     [self requestPath:@"/api/session/status" method:@"GET" body:nil completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
-        if (statusCode == 401) { [self showServerScreenWithMessage:@"A sessão do painel expirou. Entre novamente."]; return; }
+        if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
         if (statusCode >= 200 && statusCode < 300) {
             NSString *state = [body objectForKey:@"status"] ?: @"desconectado";
             self.settingsStatusLabel.text = [NSString stringWithFormat:@"Servidor: %@\nWhatsApp: %@", self.serverAddress ?: @"", state];
@@ -341,6 +365,98 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
             self.settingsStatusLabel.text = error.localizedDescription ?: [body objectForKey:@"error"] ?: @"Não foi possível consultar o estado.";
         }
     }];
+}
+
+- (void)stopQRPolling {
+    [self.qrPollTimer invalidate];
+    self.qrPollTimer = nil;
+}
+
+- (void)stopQRActivity {
+    [self stopQRPolling];
+    [self.qrExpirationTimer invalidate];
+    self.qrExpirationTimer = nil;
+    self.qrRequestInFlight = NO;
+    [self.pairActivityIndicator stopAnimating];
+}
+
+- (void)qrPollTimerFired:(NSTimer *)timer {
+    [self loadQRCode];
+}
+
+- (void)qrExpirationTimerFired:(NSTimer *)timer {
+    self.qrExpirationTimer = nil;
+    if (![self.screen isEqualToString:IPWScreenPair]) return;
+    [self stopQRPolling];
+    self.qrImageView.image = nil;
+    NSMutableDictionary *updatedState = [self.sessionState mutableCopy] ?: [NSMutableDictionary dictionary];
+    [updatedState setObject:@NO forKey:@"qrAvailable"];
+    self.sessionState = updatedState;
+    [self.pairActivityIndicator stopAnimating];
+    self.pairStatusLabel.text = @"O QR expirou após cerca de 60 segundos. Toque em Atualizar QR para gerar outro.";
+    self.startPairingButton.hidden = YES;
+    self.refreshQRButton.hidden = NO;
+}
+
+- (void)startQRPolling {
+    if (![self.screen isEqualToString:IPWScreenPair]) return;
+    if (!self.qrPollTimer) {
+        self.qrPollTimer = [NSTimer scheduledTimerWithTimeInterval:1.5 target:self selector:@selector(qrPollTimerFired:) userInfo:nil repeats:YES];
+    }
+    [self loadQRCode];
+}
+
+- (void)updatePairScreenFromState:(NSDictionary *)state {
+    if (![self.screen isEqualToString:IPWScreenPair]) return;
+    self.sessionState = state ?: @{};
+    if ([[self.sessionState objectForKey:@"connected"] boolValue]) {
+        [self showChatsScreen];
+        return;
+    }
+
+    NSString *status = [self.sessionState objectForKey:@"status"];
+    id errorValue = [self.sessionState objectForKey:@"lastError"];
+    NSString *lastError = [errorValue isKindOfClass:[NSString class]] ? errorValue : nil;
+    if ([status isEqualToString:@"pairing"]) {
+        self.startPairingButton.hidden = YES;
+        self.refreshQRButton.hidden = NO;
+        if ([[self.sessionState objectForKey:@"qrAvailable"] boolValue]) {
+            if (self.qrImageView.image) {
+                self.pairStatusLabel.text = @"Aguardando leitura do QR. Ele expira após cerca de 60 segundos.";
+                [self.pairActivityIndicator stopAnimating];
+            } else {
+                self.pairStatusLabel.text = @"Carregando o QR disponível…";
+                [self.pairActivityIndicator startAnimating];
+                [self loadQRCode];
+            }
+        } else {
+            [self stopQRPolling];
+            [self.qrExpirationTimer invalidate];
+            self.qrExpirationTimer = nil;
+            self.qrImageView.image = nil;
+            [self.pairActivityIndicator stopAnimating];
+            self.pairStatusLabel.text = @"O QR expirou. Toque em Atualizar QR para gerar outro.";
+            [self loadQRCode];
+        }
+    } else if ([status isEqualToString:@"connecting"] || [status isEqualToString:@"reconnecting"]) {
+        [self.qrExpirationTimer invalidate];
+        self.qrExpirationTimer = nil;
+        self.qrImageView.image = nil;
+        self.startPairingButton.hidden = YES;
+        self.refreshQRButton.hidden = NO;
+        self.pairStatusLabel.text = lastError.length ? lastError : @"Preparando a conexão e aguardando o QR…";
+        [self.pairActivityIndicator startAnimating];
+        [self startQRPolling];
+    } else {
+        [self stopQRPolling];
+        [self.qrExpirationTimer invalidate];
+        self.qrExpirationTimer = nil;
+        self.qrImageView.image = nil;
+        [self.pairActivityIndicator stopAnimating];
+        self.startPairingButton.hidden = NO;
+        self.refreshQRButton.hidden = YES;
+        self.pairStatusLabel.text = lastError.length ? lastError : @"Servidor conectado. Inicie o pareamento para gerar um QR.";
+    }
 }
 
 - (void)viewDidLayoutSubviews {
@@ -364,13 +480,19 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         self.connectButton.frame = CGRectMake(side, 296.0, contentWidth, 48.0);
         self.noticeLabel.frame = CGRectMake(side, 355.0, contentWidth, 62.0);
     } else if ([self.screen isEqualToString:IPWScreenPair]) {
-        CGFloat qrSide = MIN(230.0, MAX(150.0, width - 90.0));
-        CGFloat qrTop = MAX(28.0, (height - 410.0) / 2.0);
-        self.pairStatusLabel.frame = CGRectMake(side, 12.0, contentWidth, 46.0);
-        self.qrImageView.frame = CGRectMake((width - qrSide) / 2.0, qrTop, qrSide, qrSide);
+        CGFloat statusHeight = height < 360.0 ? 34.0 : 46.0;
+        CGFloat instructionHeight = height < 360.0 ? 40.0 : 56.0;
+        CGFloat buttonHeight = 42.0;
+        CGFloat maxQRSide = MAX(110.0, height - statusHeight - instructionHeight - buttonHeight - 34.0);
+        CGFloat qrSide = MIN(230.0, MIN(width - 40.0, maxQRSide));
+        CGFloat totalHeight = statusHeight + 6.0 + qrSide + 6.0 + instructionHeight + 6.0 + buttonHeight;
+        CGFloat top = MAX(4.0, (height - totalHeight) / 2.0);
+        self.pairStatusLabel.frame = CGRectMake(side, top, MAX(160.0, contentWidth - 30.0), statusHeight);
+        self.pairActivityIndicator.frame = CGRectMake(width - side - 24.0, top + (statusHeight - 20.0) / 2.0, 20.0, 20.0);
+        self.qrImageView.frame = CGRectMake((width - qrSide) / 2.0, top + statusHeight + 6.0, qrSide, qrSide);
         UILabel *instructions = (UILabel *)[self.view viewWithTag:503];
-        instructions.frame = CGRectMake(side, CGRectGetMaxY(self.qrImageView.frame) + 10.0, contentWidth, 60.0);
-        self.startPairingButton.frame = CGRectMake(side, CGRectGetMaxY(instructions.frame) + 6.0, contentWidth, 46.0);
+        instructions.frame = CGRectMake(side, CGRectGetMaxY(self.qrImageView.frame) + 6.0, contentWidth, instructionHeight);
+        self.startPairingButton.frame = CGRectMake(side, CGRectGetMaxY(instructions.frame) + 6.0, contentWidth, buttonHeight);
         self.refreshQRButton.frame = self.startPairingButton.frame;
     } else if ([self.screen isEqualToString:IPWScreenChats]) {
         self.connectionStrip.frame = CGRectMake(0.0, 0.0, width, 26.0);
@@ -411,13 +533,15 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 }
 
 - (void)connectToServerTapped {
+    if (!self.connectButton.enabled) return;
     [self.view endEditing:YES];
     NSString *rawValue = [self.serverField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSURLComponents *components = [NSURLComponents componentsWithString:rawValue];
     NSString *scheme = [components.scheme lowercaseString];
     BOOL hasCredentials = components.user.length > 0 || components.password.length > 0;
-    if (![scheme isEqualToString:@"https"] || components.host.length == 0 || hasCredentials || components.URL == nil) {
-        self.noticeLabel.text = @"Digite um endereço HTTPS válido, sem usuário ou senha na URL.";
+    BOOL hasQueryOrFragment = components.query.length > 0 || components.fragment.length > 0;
+    if (![scheme isEqualToString:@"https"] || components.host.length == 0 || hasCredentials || hasQueryOrFragment || components.URL == nil) {
+        self.noticeLabel.text = @"Digite um endereço HTTPS válido, sem credenciais, consulta ou fragmento na URL.";
         return;
     }
     self.serverAddress = [components.string stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/"]];
@@ -432,17 +556,56 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
         return;
     }
     self.connectButton.enabled = NO;
+    self.passwordField.text = @"";
     self.noticeLabel.text = @"Conectando ao servidor…";
     [self requestPath:@"/api/auth/login" method:@"POST" body:@{@"password": password} completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
         self.connectButton.enabled = YES;
         if (statusCode >= 200 && statusCode < 300) {
-            self.passwordField.text = @"";
+            self.panelAuthenticated = YES;
             self.lastEventID = 0;
             [self startPolling];
-            [self fetchSessionStatus];
+            [self routeAfterPanelLogin];
         } else {
             self.noticeLabel.text = error.localizedDescription ?: [body objectForKey:@"error"] ?: @"Não foi possível entrar no painel.";
         }
+    }];
+}
+
+- (void)routeAfterPanelLogin {
+    [self requestPath:@"/api/session/status" method:@"GET" body:nil completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
+        if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
+        if (statusCode < 200 || statusCode >= 300) {
+            [self showServerScreenWithMessage:error.localizedDescription ?: [body objectForKey:@"error"] ?: @"Login concluído, mas não foi possível consultar o estado do WhatsApp. Tente conectar novamente." ];
+            return;
+        }
+        [self routeToSessionState:body startIfDisconnected:YES];
+    }];
+}
+
+- (void)routeToSessionState:(NSDictionary *)state startIfDisconnected:(BOOL)startIfDisconnected {
+    self.sessionState = state ?: @{};
+    if ([[self.sessionState objectForKey:@"connected"] boolValue]) {
+        [self showChatsScreen];
+        return;
+    }
+    [self showPairScreenWithState:self.sessionState];
+    NSString *status = [self.sessionState objectForKey:@"status"];
+    BOOL sessionInProgress = [status isEqualToString:@"pairing"] || [status isEqualToString:@"connecting"] || [status isEqualToString:@"reconnecting"];
+    if (startIfDisconnected && !sessionInProgress) [self beginPairingWithRefresh:NO];
+}
+
+- (void)openHomeTapped {
+    if (!self.panelAuthenticated) {
+        [self showServerScreenWithMessage:@"Entre no painel para continuar." ];
+        return;
+    }
+    [self requestPath:@"/api/session/status" method:@"GET" body:nil completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
+        if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
+        if (statusCode < 200 || statusCode >= 300) {
+            [self showAlertWithMessage:error.localizedDescription ?: [body objectForKey:@"error"] ?: @"Não foi possível consultar o estado da sessão. Verifique a rede e tente novamente." ];
+            return;
+        }
+        [self routeToSessionState:body startIfDisconnected:YES];
     }];
 }
 
@@ -494,14 +657,16 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 }
 
 - (void)fetchSessionStatus {
-    if (self.serverAddress.length == 0 || [self.screen isEqualToString:IPWScreenServer]) return;
+    if (!self.panelAuthenticated || self.serverAddress.length == 0 || [self.screen isEqualToString:IPWScreenServer]) return;
     [self requestPath:@"/api/session/status" method:@"GET" body:nil completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
-        if (statusCode == 401) {
-            [self showServerScreenWithMessage:@"A sessão do painel expirou. Entre novamente." ];
-            return;
-        }
+        if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
         if (statusCode < 200 || statusCode >= 300) {
-            if (error && ![self.screen isEqualToString:IPWScreenSettings]) [self showAlertWithMessage:error.localizedDescription];
+            if ([self.screen isEqualToString:IPWScreenPair]) {
+                self.pairStatusLabel.text = error.localizedDescription ?: @"Falha de rede ao consultar o estado. Verifique a conexão.";
+                self.refreshQRButton.hidden = NO;
+            } else if (error && ![self.screen isEqualToString:IPWScreenSettings]) {
+                [self showAlertWithMessage:error.localizedDescription];
+            }
             return;
         }
         [self applySessionState:body initial:NO];
@@ -509,45 +674,39 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 }
 
 - (void)applySessionState:(NSDictionary *)state initial:(BOOL)initial {
+    if (!self.panelAuthenticated) return;
+    if (initial) {
+        [self routeToSessionState:state startIfDisconnected:YES];
+        return;
+    }
+    self.sessionState = state ?: @{};
     BOOL connected = [[state objectForKey:@"connected"] boolValue];
     if (connected) {
-        if (initial || [self.screen isEqualToString:IPWScreenServer] || [self.screen isEqualToString:IPWScreenPair]) {
+        if ([self.screen isEqualToString:IPWScreenServer] || [self.screen isEqualToString:IPWScreenPair]) {
             [self showChatsScreen];
         }
         if ([self.screen isEqualToString:IPWScreenSettings]) {
             self.settingsStatusLabel.text = [NSString stringWithFormat:@"Servidor: %@\nWhatsApp: conectado", self.serverAddress ?: @""];
         }
     } else {
-        if (initial || [self.screen isEqualToString:IPWScreenServer] || [self.screen isEqualToString:IPWScreenChats] || [self.screen isEqualToString:IPWScreenConversation]) {
+        if ([self.screen isEqualToString:IPWScreenServer] || [self.screen isEqualToString:IPWScreenChats] || [self.screen isEqualToString:IPWScreenConversation]) {
             [self showPairScreenWithState:state];
-        } else if ([self.screen isEqualToString:IPWScreenPair]) {
-            NSString *lastError = [state objectForKey:@"lastError"];
-            if (lastError.length) self.pairStatusLabel.text = lastError;
         }
         if ([self.screen isEqualToString:IPWScreenSettings]) {
             self.settingsStatusLabel.text = [NSString stringWithFormat:@"Servidor: %@\nWhatsApp: %@", self.serverAddress ?: @"", [state objectForKey:@"status"] ?: @"desconectado"];
         } else if ([self.screen isEqualToString:IPWScreenPair]) {
-            NSString *status = [state objectForKey:@"status"];
-            if ([status isEqualToString:@"pairing"]) {
-                self.startPairingButton.hidden = YES;
-                self.refreshQRButton.hidden = NO;
-                if ([[state objectForKey:@"qrAvailable"] boolValue]) {
-                    if (!self.qrImageView.image) [self loadQRCode];
-                } else {
-                    self.pairStatusLabel.text = @"O QR expirou. Toque em Atualizar QR para gerar outro.";
-                }
-            } else if ([status isEqualToString:@"connecting"] || [status isEqualToString:@"reconnecting"]) {
-                self.startPairingButton.hidden = YES;
-                self.refreshQRButton.hidden = NO;
-                self.pairStatusLabel.text = [state objectForKey:@"lastError"] ?: @"Preparando conexão e QR…";
-            } else {
-                self.startPairingButton.hidden = NO;
-                self.refreshQRButton.hidden = YES;
-                self.qrImageView.image = nil;
-                self.pairStatusLabel.text = [state objectForKey:@"lastError"] ?: @"Servidor conectado. Inicie a vinculação para gerar um QR.";
-            }
+            [self updatePairScreenFromState:state];
         }
     }
+}
+
+- (void)handleExpiredPanelSession {
+    if (!self.panelAuthenticated) return;
+    self.panelAuthenticated = NO;
+    [self stopPolling];
+    [self stopQRActivity];
+    [self clearPanelCookie];
+    [self showServerScreenWithMessage:@"A sessão do painel expirou. Entre novamente." ];
 }
 
 - (void)startPairingTapped {
@@ -559,32 +718,46 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 }
 
 - (void)beginPairingWithRefresh:(BOOL)refresh {
+    if (![self.screen isEqualToString:IPWScreenPair] || !self.panelAuthenticated) return;
+    [self stopQRPolling];
+    [self.qrExpirationTimer invalidate];
+    self.qrExpirationTimer = nil;
+    self.qrImageView.image = nil;
     self.startPairingButton.enabled = NO;
     self.refreshQRButton.enabled = NO;
-    self.pairStatusLabel.text = @"Solicitando QR ao servidor…";
+    self.pairStatusLabel.text = refresh ? @"Atualizando o QR…" : @"Iniciando o pareamento e aguardando o QR…";
+    [self.pairActivityIndicator startAnimating];
     [self requestPath:@"/api/session/start" method:@"POST" body:@{@"refresh": @(refresh)} completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
+        if (!self.panelAuthenticated || ![self.screen isEqualToString:IPWScreenPair]) return;
         self.startPairingButton.enabled = YES;
         self.refreshQRButton.enabled = YES;
-        if (statusCode == 401) { [self showServerScreenWithMessage:@"A sessão do painel expirou. Entre novamente."]; return; }
+        if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
         if (statusCode < 200 || statusCode >= 300) {
-            self.pairStatusLabel.text = error.localizedDescription ?: [body objectForKey:@"error"] ?: @"Não foi possível iniciar o pareamento.";
+            [self.pairActivityIndicator stopAnimating];
+            self.pairStatusLabel.text = error.localizedDescription ? [NSString stringWithFormat:@"Falha de rede ao iniciar o pareamento: %@. Tente novamente.", error.localizedDescription] : ([body objectForKey:@"error"] ?: @"Não foi possível iniciar o pareamento. Tente novamente.");
+            self.startPairingButton.hidden = refresh;
+            self.refreshQRButton.hidden = !refresh;
             return;
         }
+        self.sessionState = body ?: @{};
         if ([[body objectForKey:@"connected"] boolValue]) {
             [self showChatsScreen];
             return;
         }
-        self.pairStatusLabel.text = @"Aguardando o QR do WhatsApp…";
-        self.startPairingButton.hidden = YES;
-        self.refreshQRButton.hidden = NO;
-        [self performSelector:@selector(loadQRCode) withObject:nil afterDelay:1.0];
+        [self updatePairScreenFromState:self.sessionState];
+        if (!self.qrPollTimer && ![self.sessionState objectForKey:@"qrAvailable"]) {
+            [self startQRPolling];
+        }
     }];
 }
 
 - (void)loadQRCode {
-    if (![self.screen isEqualToString:IPWScreenPair]) return;
+    if (!self.panelAuthenticated || ![self.screen isEqualToString:IPWScreenPair] || self.qrRequestInFlight) return;
+    self.qrRequestInFlight = YES;
     [self requestPath:@"/api/session/qr" method:@"GET" body:nil completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
-        if (statusCode == 401) { [self showServerScreenWithMessage:@"A sessão do painel expirou. Entre novamente."]; return; }
+        self.qrRequestInFlight = NO;
+        if (!self.panelAuthenticated || ![self.screen isEqualToString:IPWScreenPair]) return;
+        if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
         NSString *dataURL = [body objectForKey:@"dataUrl"];
         if (statusCode == 200 && dataURL.length > 0) {
             NSRange comma = [dataURL rangeOfString:@","];
@@ -593,25 +766,53 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
             UIImage *image = imageData ? [UIImage imageWithData:imageData] : nil;
             if (image) {
                 self.qrImageView.image = image;
-                self.pairStatusLabel.text = @"Escaneie o QR pelo WhatsApp no telefone principal.";
+                self.sessionState = @{@"status": @"pairing", @"connected": @NO, @"qrAvailable": @YES};
+                self.pairStatusLabel.text = @"Escaneie o QR no WhatsApp do telefone principal. O código expira em cerca de 60 segundos.";
+                [self stopQRPolling];
+                [self.qrExpirationTimer invalidate];
+                NSTimeInterval expiresIn = [[body objectForKey:@"expiresInSeconds"] doubleValue];
+                if (expiresIn <= 0.0 || expiresIn > 60.0) expiresIn = 60.0;
+                self.qrExpirationTimer = [NSTimer scheduledTimerWithTimeInterval:expiresIn target:self selector:@selector(qrExpirationTimerFired:) userInfo:nil repeats:NO];
+                [self.pairActivityIndicator stopAnimating];
                 self.startPairingButton.hidden = YES;
                 self.refreshQRButton.hidden = NO;
                 return;
             }
         }
         self.qrImageView.image = nil;
-        self.pairStatusLabel.text = error.localizedDescription ?: [body objectForKey:@"error"] ?: @"QR expirado ou ainda sendo preparado. Toque em Atualizar QR.";
+        NSString *status = [self.sessionState objectForKey:@"status"];
+        id bodyErrorValue = [body objectForKey:@"error"];
+        NSString *apiError = [bodyErrorValue isKindOfClass:[NSString class]] ? bodyErrorValue : nil;
+        BOOL preparing = [status isEqualToString:@"connecting"] || [status isEqualToString:@"reconnecting"];
+        if (statusCode == 404 && [status isEqualToString:@"pairing"]) {
+            [self stopQRPolling];
+            [self.pairActivityIndicator stopAnimating];
+            self.pairStatusLabel.text = @"O QR expirou após cerca de 60 segundos. Toque em Atualizar QR para gerar outro.";
+            NSMutableDictionary *updatedState = [self.sessionState mutableCopy] ?: [NSMutableDictionary dictionary];
+            [updatedState setObject:@NO forKey:@"qrAvailable"];
+            self.sessionState = updatedState;
+        } else if (preparing) {
+            self.pairStatusLabel.text = error ? [NSString stringWithFormat:@"Falha de rede ao buscar o QR. Tentando novamente… %@", error.localizedDescription] : (apiError ?: @"Aguardando o QR do WhatsApp…");
+            [self.pairActivityIndicator startAnimating];
+            if (!self.qrPollTimer) self.qrPollTimer = [NSTimer scheduledTimerWithTimeInterval:1.5 target:self selector:@selector(qrPollTimerFired:) userInfo:nil repeats:YES];
+        } else if (error) {
+            [self.pairActivityIndicator stopAnimating];
+            self.pairStatusLabel.text = [NSString stringWithFormat:@"Falha de rede ao buscar o QR: %@. Verifique a conexão e toque em Atualizar QR.", error.localizedDescription];
+        } else {
+            [self.pairActivityIndicator stopAnimating];
+            self.pairStatusLabel.text = [body objectForKey:@"error"] ?: @"QR indisponível. Toque em Atualizar QR para tentar novamente.";
+        }
         self.startPairingButton.hidden = YES;
         self.refreshQRButton.hidden = NO;
     }];
 }
 
 - (void)loadChatsWithSearch:(NSString *)search {
-    if (![self.screen isEqualToString:IPWScreenChats]) return;
+    if (!self.panelAuthenticated || ![self.screen isEqualToString:IPWScreenChats]) return;
     NSString *path = @"/api/chats";
     if (search.length > 0) path = [path stringByAppendingFormat:@"?search=%@", [self encodedQueryValue:search]];
     [self requestPath:path method:@"GET" body:nil completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
-        if (statusCode == 401) { [self showServerScreenWithMessage:@"A sessão do painel expirou. Entre novamente."]; return; }
+        if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
         if (statusCode < 200 || statusCode >= 300) {
             if (error) [self showAlertWithMessage:error.localizedDescription];
             return;
@@ -623,11 +824,11 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 }
 
 - (void)loadMessagesForCurrentChat {
-    if (![self.screen isEqualToString:IPWScreenConversation] || !self.currentChat) return;
+    if (!self.panelAuthenticated || ![self.screen isEqualToString:IPWScreenConversation] || !self.currentChat) return;
     NSString *chatID = [self.currentChat objectForKey:@"id"] ?: @"";
     NSString *path = [NSString stringWithFormat:@"/api/messages/%@?limit=50", [self encodedPathComponent:chatID]];
     [self requestPath:path method:@"GET" body:nil completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
-        if (statusCode == 401) { [self showServerScreenWithMessage:@"A sessão do painel expirou. Entre novamente."]; return; }
+        if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
         if (statusCode < 200 || statusCode >= 300) {
             if (error) [self showAlertWithMessage:error.localizedDescription];
             return;
@@ -643,14 +844,16 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 }
 
 - (void)markCurrentChatRead {
+    if (!self.panelAuthenticated) return;
     NSString *chatID = [self.currentChat objectForKey:@"id"] ?: @"";
     NSString *path = [NSString stringWithFormat:@"/api/messages/%@/read", [self encodedPathComponent:chatID]];
     [self requestPath:path method:@"POST" body:@{} completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
-        if (statusCode == 401) [self showServerScreenWithMessage:@"A sessão do painel expirou. Entre novamente."];
+        if (statusCode == 401) [self handleExpiredPanelSession];
     }];
 }
 
 - (void)sendMessageTapped {
+    if (!self.panelAuthenticated) return;
     NSString *text = [self.messageField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (text.length == 0 || !self.currentChat) return;
     self.sendButton.enabled = NO;
@@ -658,7 +861,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     NSDictionary *body = @{@"chatId": [self.currentChat objectForKey:@"id"] ?: @"", @"text": text};
     [self requestPath:@"/api/messages/send" method:@"POST" body:body completion:^(NSInteger statusCode, NSDictionary *response, NSError *error) {
         self.sendButton.enabled = YES;
-        if (statusCode == 401) { [self showServerScreenWithMessage:@"A sessão do painel expirou. Entre novamente."]; return; }
+        if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
         if (statusCode < 200 || statusCode >= 300) {
             [self showAlertWithMessage:error.localizedDescription ?: [response objectForKey:@"error"] ?: @"Não foi possível enviar a mensagem."];
             return;
@@ -683,12 +886,13 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 }
 
 - (void)pollEvents {
-    if (self.pollingEvents || self.serverAddress.length == 0 || [self.screen isEqualToString:IPWScreenServer]) return;
+    if (!self.panelAuthenticated || self.pollingEvents || self.serverAddress.length == 0 || [self.screen isEqualToString:IPWScreenServer]) return;
     self.pollingEvents = YES;
     NSString *path = [NSString stringWithFormat:@"/api/events?since=%ld", (long)self.lastEventID];
     [self requestPath:path method:@"GET" body:nil completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
         self.pollingEvents = NO;
-        if (statusCode == 401) { [self showServerScreenWithMessage:@"A sessão do painel expirou. Entre novamente."]; return; }
+        if (!self.panelAuthenticated) return;
+        if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
         if (statusCode < 200 || statusCode >= 300) return;
         NSArray *events = [body objectForKey:@"events"];
         for (NSDictionary *event in events) [self handleEvent:event];
@@ -696,6 +900,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 }
 
 - (void)handleEvent:(NSDictionary *)event {
+    if (!self.panelAuthenticated) return;
     NSInteger eventID = [[event objectForKey:@"id"] integerValue];
     if (eventID > self.lastEventID) self.lastEventID = eventID;
     NSString *type = [event objectForKey:@"type"];
@@ -705,8 +910,16 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     } else if ([type isEqualToString:@"qr"] && [self.screen isEqualToString:IPWScreenPair]) {
         [self loadQRCode];
     } else if ([type isEqualToString:@"qr-expired"] && [self.screen isEqualToString:IPWScreenPair]) {
+        [self stopQRPolling];
+        [self.qrExpirationTimer invalidate];
+        self.qrExpirationTimer = nil;
+        NSMutableDictionary *updatedState = [self.sessionState mutableCopy] ?: [NSMutableDictionary dictionary];
+        [updatedState setObject:@NO forKey:@"qrAvailable"];
+        self.sessionState = updatedState;
         self.qrImageView.image = nil;
-        self.pairStatusLabel.text = @"O QR expirou. Toque em Atualizar QR para gerar outro.";
+        [self.pairActivityIndicator stopAnimating];
+        self.pairStatusLabel.text = @"O QR expirou após cerca de 60 segundos. Toque em Atualizar QR para gerar outro.";
+        self.startPairingButton.hidden = YES;
         self.refreshQRButton.hidden = NO;
     } else if ([type isEqualToString:@"message"] || [type isEqualToString:@"history-sync"] || [type isEqualToString:@"message-status"]) {
         if ([self.screen isEqualToString:IPWScreenChats]) [self loadChatsWithSearch:self.searchBar.text ?: @""];
@@ -714,6 +927,24 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
             [self loadMessagesForCurrentChat];
         }
     }
+}
+
+- (void)menuTapped {
+    if (!self.panelAuthenticated || self.presentedViewController) return;
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"WhatsPod" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Início" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self openHomeTapped]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Configurações" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        if (![self.screen isEqualToString:IPWScreenSettings]) [self settingsTapped];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Sair da sessão do WhatsApp" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) { [self logoutWhatsAppTapped]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Sair do painel" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) { [self logoutPanelTapped]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    if (menu.popoverPresentationController) {
+        menu.popoverPresentationController.sourceView = self.navigationController.navigationBar;
+        menu.popoverPresentationController.sourceRect = CGRectMake(24.0, self.navigationController.navigationBar.bounds.size.height / 2.0, 1.0, 1.0);
+        menu.popoverPresentationController.permittedArrowDirections = UIPopoverArrowDirectionUp | UIPopoverArrowDirectionDown;
+    }
+    [self presentViewController:menu animated:YES completion:nil];
 }
 
 - (void)settingsTapped {
@@ -730,7 +961,7 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
     if ([returnScreen isEqualToString:IPWScreenConversation] && self.currentChat) {
         [self showConversationScreenForChat:self.currentChat];
     } else if ([returnScreen isEqualToString:IPWScreenPair]) {
-        [self showPairScreenWithState:@{@"status": @"disconnected"}];
+        [self showPairScreenWithState:self.sessionState ?: @{@"status": @"disconnected"}];
     } else if ([returnScreen isEqualToString:IPWScreenServer]) {
         [self showServerScreenWithMessage:nil];
     } else {
@@ -739,30 +970,80 @@ typedef void (^IPWAPICompletion)(NSInteger statusCode, NSDictionary *body, NSErr
 }
 
 - (void)logoutWhatsAppTapped {
+    UIAlertController *confirmation = [UIAlertController alertControllerWithTitle:@"Sair da sessão do WhatsApp?" message:@"Isso desvincula a sessão WhatsApp e apaga a autorização salva no servidor. O login do painel continuará ativo." preferredStyle:UIAlertControllerStyleAlert];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Sair da sessão" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) { [self logoutWhatsAppConfirmed]; }]];
+    [self presentViewController:confirmation animated:YES completion:nil];
+}
+
+- (void)logoutWhatsAppConfirmed {
     [self requestPath:@"/api/session/logout" method:@"POST" body:@{} completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
-        if (statusCode == 401) { [self showServerScreenWithMessage:@"A sessão do painel expirou. Entre novamente."]; return; }
-        if (statusCode < 200 || statusCode >= 300) { [self showAlertWithMessage:error.localizedDescription ?: [body objectForKey:@"error"] ?: @"Não foi possível desconectar."]; return; }
-        [self showPairScreenWithState:@{@"status": @"disconnected"}];
+        if (statusCode == 401) { [self handleExpiredPanelSession]; return; }
+        if (statusCode < 200 || statusCode >= 300) {
+            [self showAlertWithMessage:error.localizedDescription ?: [body objectForKey:@"error"] ?: @"Não foi possível encerrar a sessão do WhatsApp. O painel permanece conectado."];
+            return;
+        }
+        self.sessionState = @{@"status": @"disconnected", @"connected": @NO, @"qrAvailable": @NO, @"lastError": @"Sessão WhatsApp encerrada. O painel continua conectado."};
+        [self showPairScreenWithState:self.sessionState];
+        [self beginPairingWithRefresh:NO];
+        [self showAlertWithMessage:@"A sessão do WhatsApp foi encerrada. O painel continua conectado e um novo pareamento está sendo preparado."];
     }];
 }
 
 - (void)changeServerTapped {
-    [self requestPath:@"/api/auth/logout" method:@"POST" body:@{} completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
-        [self showServerScreenWithMessage:@"Informe o servidor e entre novamente."];
-    }];
+    UIAlertController *confirmation = [UIAlertController alertControllerWithTitle:@"Trocar servidor?" message:@"Isso encerra apenas o login do painel neste app. A sessão do WhatsApp no servidor não será desvinculada." preferredStyle:UIAlertControllerStyleAlert];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Trocar servidor" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [self performPanelLogoutWithMessage:@"Informe o endereço do servidor e entre novamente. A sessão do WhatsApp continua vinculada no servidor."];
+    }]];
+    [self presentViewController:confirmation animated:YES completion:nil];
 }
 
 - (void)logoutPanelTapped {
+    UIAlertController *confirmation = [UIAlertController alertControllerWithTitle:@"Sair do painel?" message:@"Isso encerra apenas a autenticação do painel neste app. A sessão do WhatsApp continuará vinculada no servidor." preferredStyle:UIAlertControllerStyleAlert];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Sair do painel" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [self performPanelLogoutWithMessage:@"Você saiu do painel. A sessão do WhatsApp continua vinculada no servidor."];
+    }]];
+    [self presentViewController:confirmation animated:YES completion:nil];
+}
+
+- (void)performPanelLogoutWithMessage:(NSString *)successMessage {
+    self.panelAuthenticated = NO;
+    [self stopPolling];
+    [self stopQRActivity];
     [self requestPath:@"/api/auth/logout" method:@"POST" body:@{} completion:^(NSInteger statusCode, NSDictionary *body, NSError *error) {
-        [self stopPolling];
-        [self showServerScreenWithMessage:@"Você saiu do painel do servidor."];
+        [self clearPanelCookie];
+        NSString *message = successMessage;
+        if (statusCode == 401) {
+            message = @"A sessão do painel já havia expirado. O WhatsApp continua vinculado no servidor.";
+        } else if (statusCode < 200 || statusCode >= 300) {
+            message = [NSString stringWithFormat:@"Falha ao avisar o servidor (%@). A sessão local foi removida; o WhatsApp não foi desvinculado.", error.localizedDescription ?: [body objectForKey:@"error"] ?: @"erro de comunicação"];
+        }
+        [self showServerScreenWithMessage:message];
     }];
+}
+
+- (void)clearPanelCookie {
+    NSURL *serverURL = [NSURL URLWithString:self.serverAddress ?: @""];
+    if (!serverURL) return;
+    NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+    for (NSHTTPCookie *cookie in [storage cookiesForURL:serverURL]) {
+        if ([cookie.name isEqualToString:@"ipod_session"]) [storage deleteCookie:cookie];
+    }
 }
 
 - (void)showAlertWithMessage:(NSString *)message {
     if (message.length == 0) return;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"WhatsPod" message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showAlertWithMessage:(NSString *)message completion:(void (^)(void))completion {
+    if (message.length == 0) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"WhatsPod" message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { if (completion) completion(); }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 

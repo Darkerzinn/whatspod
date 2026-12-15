@@ -35,7 +35,7 @@ O modo LAN exige `HOST=0.0.0.0`, senha explícita em `APP_PASSWORD` e HTTPS. No 
 
 As funções não prontas e as limitações do iOS 9 estão listadas em [docs/FEATURES.md](docs/FEATURES.md) e [docs/IPOD_COMPATIBILITY.md](docs/IPOD_COMPATIBILITY.md). A decisão sobre IPA e pacote Theos está em [docs/BUILD_OPTIONS.md](docs/BUILD_OPTIONS.md).
 
-O WhatsPod 0.2.4 está publicado como `.deb` rootful para Cydia, compilado para armv7 e iOS 9.0. A interface do pacote é UIKit nativa (sem WebView), com configuração do servidor, pareamento por QR, conversas e mensagens de texto; inclui imagens de lançamento para a tela de 4″ em retrato e paisagem. A instalação e os fluxos reais ainda precisam ser testados em um iPod físico. Veja [instruções e limites de build](native/README.md) e [a fonte Cydia](docs/CYDIA.md).
+O WhatsPod 0.2.5 é distribuído como `.deb` rootful para Cydia, compilado para armv7 e iOS 9.0. O cliente UIKit nativo autentica no backend/API configurado, abre as conversas se a sessão do WhatsApp já estiver conectada ou retoma/inicia o pareamento por QR; inclui menu para Início, Configurações e saídas separadas do WhatsApp e do painel. O backend Node.js/API é publicado neste repositório e deve ser executado separadamente em um computador acessível pelo iPod — nenhum serviço backend público é hospedado por esta versão. A instalação e os fluxos reais ainda precisam ser testados em um iPod físico. Veja [instruções e limites de build](native/README.md) e [a fonte Cydia](docs/CYDIA.md).
 
 O repositório Cydia e as instruções para sua publicação estão em [docs/CYDIA.md](docs/CYDIA.md). Instalar o pacote não instala nem inicia o backend: ele precisa ser configurado separadamente em outro computador.
 
